@@ -17,6 +17,8 @@ fn test_profile() {
     let mut engine = engine::Engine::open(data).unwrap();
     let mut settings = Settings::default();
     settings.welcomed = WELCOME;
+    // The pictures for the site show a program whose news has been read.
+    settings.news_seen = env!("CARGO_PKG_VERSION").into();
     // Count actual corrections of sample inputs. No personal stats or saved texts in the demo.
     let mut stats = store::Stats::default();
     let field = engine::Field { before: "", from_start: true, troll: false };

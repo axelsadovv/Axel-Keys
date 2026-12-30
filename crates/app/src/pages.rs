@@ -368,6 +368,10 @@ impl Pages {
                 }
             }
         }
+        // Opened in any way, the list counts as seen.
+        if self.news.is_some() {
+            set.news_seen = news::latest().into();
+        }
         if set != old {
             let apps = set.apps != old.apps || set.paused != old.paused || set.full_screen != old.full_screen
                 || set.keys_on != old.keys_on || set.game_sound != old.game_sound || set.games != old.games
@@ -541,6 +545,11 @@ impl Pages {
         let news = tr("Что нового?", "What's new?");
         if side_button(ui, id("news button"), rect(x, ui.h - 70.0, w, 42.0), '\u{E789}', news) {
             self.open_news(ui);
+        }
+        if set.news_seen != news::latest() {
+            // A dot on the corner of the button until the list has been opened.
+            let dot = rect(x + w - 13.0, ui.h - 73.0, 11.0, 11.0);
+            ui.fill(L::Top, dot, 5.5, [1.0, 0.27, 0.23, 1.0]);
         }
     }
 

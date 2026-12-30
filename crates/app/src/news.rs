@@ -10,11 +10,18 @@ struct Version {
     fixed: &'static [Line],
 }
 
+/// The version a person has to have looked at for the dot on the button to go out.
+pub fn latest() -> &'static str {
+    ALL[0].number
+}
+
 /// The newest first.
 const ALL: &[Version] = &[
     Version {
         number: "1.9.6",
-        added: &[],
+        added: &[
+            ("Красная точка на кнопке «Что нового?» после обновления: горит, пока вы не откроете список", "A red dot on the “What's new?” button after an update: it stays until you open the list"),
+        ],
         fixed: &[
             ("Исправление больше не срывается из-за лишних пробелов между «все» и «равно»", "Correction no longer breaks on extra spaces between «все» and «равно»"),
         ],

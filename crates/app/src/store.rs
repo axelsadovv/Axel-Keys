@@ -94,6 +94,8 @@ pub struct Settings {
     pub full_screen: bool,
     /// The version of the first-run questions already answered or closed.
     pub welcomed: u32,
+    /// The newest version whose "What's new?" has been opened.
+    pub news_seen: String,
     pub suggest: bool,
     pub accept: AcceptKey,
     pub undo: UndoKey,
@@ -188,6 +190,7 @@ impl Default for Settings {
             spaces: Spaces::One,
             full_screen: true,
             welcomed: 0,
+            news_seen: String::new(),
             suggest: true,
             accept: AcceptKey::Tab,
             undo: UndoKey::DoubleShift,
