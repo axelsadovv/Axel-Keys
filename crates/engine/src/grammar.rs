@@ -629,7 +629,7 @@ impl Engine {
             && core(&now).0.is_empty()
             && core(&now).1 == "равно"
             && let Some(rest) = line.strip_suffix(' ')
-            && matches!(rest.split_whitespace().next_back(), Some("все" | "Все"))
+            && matches!(rest.rsplit(char::is_whitespace).next(), Some("все" | "Все"))
         {
             line.truncate(rest.len() - 'е'.len_utf8());
             line.push_str("ё ");
