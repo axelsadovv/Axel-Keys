@@ -136,6 +136,11 @@ pub fn write(sections: &[(Sec, Vec<u8>)]) -> Vec<u8> {
     join(MAGIC, &all)
 }
 
+/// A finished file again, from the sections of a finished one: the words are in order already.
+pub fn rewrite(sections: &[(Sec, Vec<u8>)]) -> Vec<u8> {
+    join(MAGIC, &sections.iter().map(|(s, v)| (*s as u32, v.clone())).collect())
+}
+
 /// Say anew which words are names: lines `word<tab>1` (always) or `word<tab>4` (depends on the text).
 /// Everything else in the file stays as it is.
 pub fn name(data: &mut [u8], names: &str) -> Option<usize> {

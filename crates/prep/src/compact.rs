@@ -1,7 +1,8 @@
 //! Turn the file training leaves into the one inside the program: int8 matrices, words in
 //! alphabetical order, everything the search asks about them worked out beforehand, and the
 //! vectors of rare words in four bits a number.
-use engine::pack::{Pack, Sec, write};
+use engine::lm::Shape;
+use engine::pack::{Pack, Sec, rewrite, write};
 use engine::simd::LEVELS;
 use engine::{Engine, Field};
 use rayon::prelude::*;
@@ -137,39 +138,84 @@ const COMMON: usize = 48_000;
 
 /// compact <model from training> <messages.jsonl> <out>
 pub fn compact(from: &str, text: &str, to: &str) {
-    let common: usize = std::env::var("COMMON").map_or(COMMON, |v| v.parse().unwrap());
-    let data: &'static [u8] = Box::leak(std::fs::read(from).unwrap().into_boxed_slice());
-    let p = Pack::open(data).expect("bad model file");
-    let mut config = p.u32s(Sec::Config);
-    let (d, layers, ff, ctx) = (config[1] as usize, config[2] as usize, config[4] as usize, config[5] as usize);
-    let dense = p.f32s(Sec::Dense);
-    let (mut rest, mut packed) = (dense.as_slice(), vec![]);
-    let mut take = |n: usize, width: usize| {
-        let (now, later) = rest.split_at(n);
-        rest = later;
-        if width == 0 {
-            packed.extend(now.iter().flat_map(|v| v.to_le_bytes()));
-        } else {
-            if std::env::var_os("FULL").is_some() { packed.extend(now.iter().flat_map(|v| v.to_le_bytes())); } else { matrix(now, width, &mut packed); }
-        }
-    };
-    take(ctx * d, 0);
-    for _ in 0..layers {
-        take(2 * d, 0);
-        take(3 * d * d, d);
-        take(d * d, d);
-        take(ff * d, d);
-        take(ff, 0);
-        take(d * ff, ff);
-    }
-    take(d, 0);
-    assert!(rest.is_empty());
-    config.truncate(6);
-    if std::env::var_os("FULL").is_none() { config.push(8); }
+    let (data, p) = open(from);
     let mut sections: Vec<(Sec, Vec<u8>)> = KEEP.iter().map(|&s| (s, p.raw(s).to_vec())).collect();
-    sections.push((Sec::Config, config.iter().flat_map(|v| v.to_le_bytes()).collect()));
-    sections.iter_mut().find(|s| s.0 == Sec::Dense).unwrap().1 = packed;
-    let whole: &'static [u8] = Box::leak(write(&sections).into_boxed_slice());
+    sections.push((Sec::Config, p.raw(Sec::Config).to_vec()));
+    save(sections, write, data.len(), text, to);
+}
+
+/// The sections of the dictionary, which new weights of the network leave as they are.
+const WORDS: [Sec; 12] = [
+    Sec::Words,
+    Sec::WordOffsets,
+    Sec::Flags,
+    Sec::LogCount,
+    Sec::Sorted,
+    Sec::Valid,
+    Sec::Yo,
+    Sec::Trigram,
+    Sec::Forced,
+    Sec::Rank,
+    Sec::Letters,
+    Sec::Lens,
+];
+
+/// weights <finished model> <folder from export.py> <messages.jsonl> <out>
+///
+/// The same dictionary with another network: a new set of weights is one new file.
+pub fn weights(base: &str, from: &str, text: &str, to: &str) {
+    let (data, p) = open(base);
+    let read = |name: &str| std::fs::read(format!("{from}/{name}")).unwrap_or_else(|e| panic!("{name}: {e}"));
+    let config = read("config.u32");
+    let vocab = u32::from_le_bytes(config[..4].try_into().unwrap());
+    assert_eq!(vocab, p.u32s(Sec::Config)[0], "the network has another vocabulary");
+    let mut sections: Vec<(Sec, Vec<u8>)> =
+        WORDS.iter().chain([&Sec::Marks]).map(|&s| (s, p.raw(s).to_vec())).collect();
+    for (s, name) in
+        [(Sec::Config, "config.u32"), (Sec::Emb, "emb.i8"), (Sec::EmbScale, "scale.f32"), (Sec::Bias, "bias.f32")]
+    {
+        sections.push((s, read(name)));
+    }
+    sections.push((Sec::Dense, read("dense.f32")));
+    save(sections, rewrite, data.len(), text, to);
+}
+
+fn open(path: &str) -> (&'static [u8], Pack) {
+    let data: &'static [u8] = Box::leak(std::fs::read(path).unwrap().into_boxed_slice());
+    (data, Pack::open(data).expect("bad model file"))
+}
+
+type Join = fn(&[(Sec, Vec<u8>)]) -> Vec<u8>;
+
+/// Pack the weights among `sections` small and write the file.
+fn save(mut sections: Vec<(Sec, Vec<u8>)>, join: Join, was: usize, text: &str, to: &str) {
+    let common: usize = std::env::var("COMMON").map_or(COMMON, |v| v.parse().unwrap());
+    let numbers = |v: &[u8]| -> Vec<u32> { v.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect() };
+    let section = |sections: &[(Sec, Vec<u8>)], s: Sec| sections.iter().position(|x| x.0 == s).unwrap();
+    let at = section(&sections, Sec::Config);
+    let mut config = numbers(&sections[at].1);
+    let shape = Shape::read(&config);
+    let d = shape.d;
+    // FULL keeps the matrices as they are, to see what packing them costs.
+    let full = std::env::var_os("FULL").is_some();
+    let dense = section(&sections, Sec::Dense);
+    let values: Vec<f32> = numbers(&sections[dense].1).into_iter().map(f32::from_bits).collect();
+    let (mut rest, mut packed) = (values.as_slice(), vec![]);
+    for part in shape.parts() {
+        let (now, later) = rest.split_at(part.rows * part.width);
+        rest = later;
+        if part.matrix && !full {
+            matrix(now, part.width, &mut packed);
+        } else {
+            packed.extend(now.iter().flat_map(|v| v.to_le_bytes()));
+        }
+    }
+    assert!(rest.is_empty());
+    config.resize(config.len().max(7), 0);
+    config[6] = if full { 32 } else { 8 };
+    sections[at].1 = config.iter().flat_map(|v| v.to_le_bytes()).collect();
+    sections[dense].1 = packed;
+    let whole: &'static [u8] = Box::leak(join(&sections).into_boxed_slice());
     let mut h = answers(whole, &std::fs::read_to_string(text).unwrap(), d);
     // The vectors are also read in as words of the text, where every direction counts a little.
     let mean = (0..d).map(|i| h[i * d + i]).sum::<f64>() / d as f64;
@@ -178,7 +224,8 @@ pub fn compact(from: &str, text: &str, to: &str) {
     // How the error of number `i` is spread over the later ones.
     let after: Vec<f32> = (0..d * d).map(|n| (u[n % d * d + n / d] / u[n / d * d + n / d]) as f32).collect();
     let h: Vec<f32> = h.iter().map(|v| *v as f32).collect();
-    let (emb, scale) = (p.raw(Sec::Emb), p.f32s(Sec::EmbScale));
+    let emb = &sections[section(&sections, Sec::Emb)].1;
+    let scale: Vec<f32> = numbers(&sections[section(&sections, Sec::EmbScale)].1).into_iter().map(f32::from_bits).collect();
     let rare: Vec<(f32, Vec<u8>)> = (common..scale.len())
         .into_par_iter()
         .map(|i| {
@@ -198,7 +245,7 @@ pub fn compact(from: &str, text: &str, to: &str) {
         }
     }
     sections.push((Sec::Emb4, small));
-    let bytes = write(&sections);
-    println!("{:.1} MB -> {:.1} MB", data.len() as f64 / 1e6, bytes.len() as f64 / 1e6);
+    let bytes = join(&sections);
+    println!("{:.1} MB -> {:.1} MB", was as f64 / 1e6, bytes.len() as f64 / 1e6);
     std::fs::write(to, bytes).unwrap();
 }

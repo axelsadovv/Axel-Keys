@@ -216,7 +216,7 @@ unsafe fn run(settings: store::Settings, open: bool, updates: bool) {
         if settings.keys_set as usize == keysound::SETS {
             ownsound::load(settings.keys_raw);
         }
-        engine.base = engine::personal::Tuned::from_bytes(LAYER, engine.lm.d);
+        engine.base = engine::personal::Tuned::from_bytes(LAYER, engine.lm.d).filter(|_| engine.lm.classic());
         let (worker_tx, worker_rx) = channel();
         let _ = SHARED.set(Shared {
             engine: Mutex::new(engine),

@@ -308,6 +308,7 @@ fn main() {
         "encode" => encode(&a[1], &a[2], &a[3..]),
         "pack" => pack::pack(&a[1], &a[2], &a[3], &a[4]),
         "compact" => compact::compact(&a[1], &a[2], &a[3]),
+        "weights" => compact::weights(&a[1], &a[2], &a[3], &a[4]),
         "installer" => installer(&a[1], &a[2], &a[3]),
         "names" => {
             let mut data = std::fs::read(&a[1]).unwrap();
