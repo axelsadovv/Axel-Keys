@@ -159,7 +159,7 @@ offer('1.9.4', archive('1.9.4'))
 assert u.update() == '1.9.4' and not new.exists() and not u.folder('1.9.2').exists() and u.folder('1.9.3').exists()
 u.VERSION = '1.9.0'
 # The installed package is newer than everything downloaded: the package wins.
-launch.VERSION = '1.9.5'
+launch.VERSION = '1.9.6'
 assert launch.pick() == u.BASE
 launch.VERSION = '1.9.0'
 # The data folder behind a link: the version that runs is not removed with the old ones.

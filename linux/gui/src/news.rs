@@ -13,6 +13,13 @@ struct Version {
 /// The newest first.
 const ALL: &[Version] = &[
     Version {
+        number: "1.9.6",
+        added: &[],
+        fixed: &[
+            ("Исправление больше не срывается из-за лишних пробелов между «все» и «равно»", "Correction no longer breaks on extra spaces between «все» and «равно»"),
+        ],
+    },
+    Version {
         number: "1.9.5",
         added: &[
             ("Настройка «Английская грамматика» на вкладке «Исправление»: a apple → an apple, their is → there is. По умолчанию выключена", "An English grammar setting on the Correction tab: a apple → an apple, their is → there is. Off by default"),
