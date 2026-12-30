@@ -661,3 +661,25 @@ fn english_grammar_is_optional() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires the release language model"]
+fn vse_ravno_requires_single_space() {
+    let mut e = engine();
+    let me = Personal::default();
+    let options = Options::default();
+    for before in ["все  ", "все\t ", "все\u{00a0} "] {
+        let field = Field { before, from_start: true, troll: false };
+        assert_eq!(e.finish_word(&field, None, "равно", &me, &options), None, "{before:?}");
+    }
+    for (before, expected) in [("все ", "всё равно"), ("Все ", "Всё равно"), ("а все ", "а всё равно")] {
+        let field = Field { before, from_start: true, troll: false };
+        let fix = e.finish_word(&field, None, "равно", &me, &options).expect(before);
+        let mut out = before.to_string();
+        for _ in 0..fix.back {
+            out.pop().unwrap();
+        }
+        out.push_str(&fix.text);
+        assert_eq!(out, expected, "{before:?}");
+    }
+}
