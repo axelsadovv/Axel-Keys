@@ -1,6 +1,4 @@
-import glob
-import os
-import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -11,9 +9,7 @@ def load_counts(path):
         return np.array([int(line.split("\t")[1]) for line in lines], dtype=np.float64)
 
 
-def load_data(args, vocab_size, pool, device):
-    rng = np.random.default_rng(1)
-    read_rng = np.random.default_rng(2)
+def source_weights(args) -> dict[str, float]:
     # Share of each source in a batch. Chat-like text matters most.
     weights = {
         "troll_extra": 0.035,
@@ -67,71 +63,108 @@ def load_data(args, vocab_size, pool, device):
                 "en_web": 0.03,
             }
         )
-    sources, held = [], []
-    for p in sorted(glob.glob(args.tokens + "/*.u32")):
-        n = os.path.basename(p)[:-4]
-        m = np.memmap(p, dtype=np.uint32, mode="r")
-        cut = max(len(m) - 200_000, int(len(m) * 0.99))
-        sources.append((n, m[:cut], weights.get(n, 0.02)))
-        held.append((n, m[cut:]))
-    w = np.array([s[2] for s in sources])
-    w /= w.sum()
-    print(
-        {
-            s[0]: (len(s[1]) // 1_000_000, round(float(x), 3))
-            for s, x in zip(sources, w)
-        },
-        "vocab",
-        vocab_size,
-        flush=True,
-    )
+    return weights
 
-    class Feed:
-        """Windows of one source. The texts lie on a slow disk, so big pieces are read in a row and
-        kept in memory; each is replaced in the background once it has been used about once."""
 
-        SEG, KEEP = 3_000_000, 8
+class Feed:
+    """Cache large shards by offset so checkpoints never need to copy the corpus."""
 
-        def __init__(self, m):
-            self.m, self.used = m, 0
-            self.small = len(m) <= self.SEG * self.KEEP
-            self.segs = (
-                [np.array(m)] if self.small else [self.read() for _ in range(self.KEEP)]
+    SEG, KEEP = 3_000_000, 8
+
+    def __init__(self, tokens, pool, rng, state=None):
+        self.tokens = tokens
+        self.pool = pool
+        self.rng = rng
+        self.small = len(tokens) <= self.SEG * self.KEEP
+        self.used = 0
+        if state:
+            self.offsets, self.used, self.pending = state
+        elif self.small:
+            self.offsets, self.pending = [0], None
+        else:
+            self.offsets = [self.offset() for _ in range(self.KEEP)]
+            self.pending = self.offset()
+        self.segments = [self.read(i) for i in self.offsets]
+        if not self.small:
+            self.future = pool.submit(self.read, self.pending)
+
+    def state_dict(self) -> tuple:
+        return self.offsets.copy(), self.used, self.pending
+
+    def offset(self) -> int:
+        return int(self.rng.integers(len(self.tokens) - self.SEG + 1))
+
+    def read(self, offset: int) -> np.ndarray:
+        if self.small:
+            return np.array(self.tokens)
+        return np.array(self.tokens[offset : offset + self.SEG])
+
+    def window(self, rng, ctx: int) -> np.ndarray:
+        # Rotate on a fixed token boundary, independent of disk speed.
+        if not self.small and self.used >= self.SEG:
+            self.segments = self.segments[1:] + [self.future.result()]
+            self.offsets = self.offsets[1:] + [self.pending]
+            self.pending = self.offset()
+            self.future = self.pool.submit(self.read, self.pending)
+            self.used = 0
+        segment = self.segments[int(rng.integers(len(self.segments)))]
+        start = int(rng.integers(len(segment) - ctx))
+        self.used += ctx
+        return segment[start : start + ctx + 1]
+
+
+class Batches:
+    """Sample training windows and keep the held-out suffix separate."""
+
+    def __init__(self, args, pool, device, state=None):
+        self.args = args
+        self.device = device
+        self.rng = np.random.default_rng(1)
+        self.read_rng = np.random.default_rng(2)
+        if state:
+            self.rng.bit_generator.state = state["rng"]
+            self.read_rng.bit_generator.state = state["read_rng"]
+
+        self.feeds, self.held = [], []
+        self.names = []
+        weights = source_weights(args)
+        shares = []
+        for path in sorted(Path(args.tokens).glob("*.u32")):
+            tokens = np.memmap(path, dtype=np.uint32, mode="r")
+            cut = max(len(tokens) - 200_000, int(len(tokens) * 0.99))
+            if cut <= args.ctx:
+                raise ValueError(f"{path} has no complete training window")
+            saved = state["feeds"][path.stem] if state else None
+            self.names.append(path.stem)
+            self.feeds.append(Feed(tokens[:cut], pool, self.read_rng, saved))
+            shares.append(weights.get(path.stem, 0.02))
+            size = args.eval_windows * args.ctx + 1
+            if len(tokens) - cut > args.ctx:
+                self.held.append((path.stem, np.array(tokens[cut : cut + size])))
+            else:
+                print(f"Skipping validation for {path.name}: suffix too short")
+        if not self.held:
+            raise ValueError(
+                "No complete validation windows. Check *.u32 files and --ctx."
             )
-            self.next = None
+        self.weights = np.array(shares) / sum(shares)
 
-        def read(self):
-            st = int(read_rng.integers(0, len(self.m) - self.SEG))
-            return np.array(self.m[st : st + self.SEG])
+    def state_dict(self) -> dict:
+        return {
+            "rng": self.rng.bit_generator.state,
+            "read_rng": self.read_rng.bit_generator.state,
+            "feeds": {
+                name: feed.state_dict() for name, feed in zip(self.names, self.feeds)
+            },
+        }
 
-        def window(self):
-            s = self.segs[int(rng.integers(0, len(self.segs)))]
-            st = int(rng.integers(0, len(s) - args.ctx - 1))
-            if not self.small:
-                self.used += args.ctx
-                if self.used >= self.SEG:
-                    if self.next is None:
-                        self.next = pool.submit(self.read)
-                    elif self.next.done():
-                        self.segs.pop(0)
-                        self.segs.append(self.next.result())
-                        self.next = None
-                        self.used = 0
-            return s[st : st + args.ctx + 1]
-
-    t = time.time()
-    feeds = [Feed(s[1]) for s in sources]
-    held = [(n, np.array(m[: 48 * args.ctx + 1])) for n, m in held]
-    print(f"texts ready in {time.time() - t:.0f} s", flush=True)
-
-    def batch():
-        which = rng.choice(len(sources), args.batch, p=w)
+    def __call__(self) -> torch.Tensor:
+        args = self.args
+        which = self.rng.choice(len(self.feeds), args.batch, p=self.weights)
         out = np.empty((args.batch, args.ctx + 1), dtype=np.int64)
-        for i, s in enumerate(which):
-            out[i] = feeds[s].window()
-        batch_tensor = torch.from_numpy(out)
-        if device.type == "cuda":
-            return batch_tensor.pin_memory().to(device, non_blocking=True)
-        return batch_tensor
-
-    return batch, held
+        for i, source in enumerate(which):
+            out[i] = self.feeds[source].window(self.rng, args.ctx)
+        batch = torch.from_numpy(out)
+        if self.device.type == "cuda":
+            return batch.pin_memory().to(self.device, non_blocking=True)
+        return batch

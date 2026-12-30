@@ -6,12 +6,13 @@ from .runtime import autocast
 
 
 @torch.no_grad()
-def evaluate(model, held, args):
+def evaluate(model, held, args) -> tuple[dict[str, float], int]:
     device = model.bias.device
     model.eval()
-    res = {}
+    scores = {}
+    count = 0
     for n, m in held:
-        k = min((len(m) - 1) // args.ctx, 48)
+        k = min((len(m) - 1) // args.ctx, args.eval_windows)
         if k < 1:
             continue
         x = torch.from_numpy(
@@ -30,6 +31,7 @@ def evaluate(model, held, args):
                     hh @ model.emb.weight.T + model.bias, yy, reduction="sum"
                 ).item()
                 c += len(yy)
-        res[n] = round(tot / c, 3)
+        scores[n] = tot / c
+        count += c
     model.train()
-    return res
+    return scores, count
