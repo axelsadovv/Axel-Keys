@@ -4,7 +4,7 @@ use crate::apps::{self, Class};
 use crate::input;
 use crate::shared::*;
 use crate::store::{GameMode, LayoutKey, Settings};
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::*};
+use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering::*};
 use std::sync::mpsc::Receiver;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -276,23 +276,62 @@ fn remember(v: &mut Vec<(String, Class)>, name: &str, class: Class) -> bool {
     was != Some(class)
 }
 
+const MAX_PROBES: usize = 3;
+static LIVE_PROBES: AtomicUsize = AtomicUsize::new(0);
+
+struct LiveProbe;
+impl Drop for LiveProbe {
+    fn drop(&mut self) {
+        LIVE_PROBES.fetch_sub(1, SeqCst);
+    }
+}
+
+#[derive(Default)]
+struct Reviver {
+    last: u32,
+    revived: u32,
+}
+impl Reviver {
+    fn should_spawn(&mut self, open: u32, live: usize) -> bool {
+        if open == 0 {
+            *self = Self::default();
+            return false;
+        }
+        if open == self.revived || live >= MAX_PROBES {
+            self.last = open;
+            return false;
+        }
+        if self.last == open {
+            self.revived = open;
+            return true;
+        }
+        self.last = open;
+        false
+    }
+}
+
 /// Start the thread that asks other programs about their fields.
 pub fn start() -> std::sync::mpsc::Sender<Ask> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let _ = std::thread::Builder::new().name("probe".into()).spawn(move || run(rx));
+    LIVE_PROBES.fetch_add(1, SeqCst);
+    let guard = LiveProbe;
+    let _ = std::thread::Builder::new().name("probe".into()).spawn(move || {
+        let _guard = guard;
+        run(rx);
+    });
     tx
 }
 
 /// A program that hangs can hold our question for ever, and without answers nothing is corrected.
-/// Called every few seconds: the same question open twice in a row gets a fresh thread.
+/// Called every few seconds: the same question open twice in a row gets at most one fresh thread,
+/// bounded by `MAX_PROBES` live probe threads so a hung app cannot leak OS threads or COM objects.
 pub fn revive() {
-    static LAST: AtomicU32 = AtomicU32::new(0);
+    static REVIVER: std::sync::Mutex<Reviver> = std::sync::Mutex::new(Reviver { last: 0, revived: 0 });
     let s = shared();
     let open = s.gate.waiting().filter(|_| s.gate.hook.load(SeqCst)).unwrap_or(0);
-    if LAST.swap(open, SeqCst) == open && open != 0 {
+    if lock(&REVIVER).should_spawn(open, LIVE_PROBES.load(SeqCst)) {
         *lock(&s.probe) = start();
         s.ask(Ask::Field(open, s.gate.app.load(SeqCst)));
-        LAST.store(0, SeqCst);
     }
 }
 
@@ -933,5 +972,31 @@ mod tests {
     #[test]
     fn our_own_rights_can_be_read() {
         assert!(elevated(unsafe { GetCurrentProcess() }).is_some());
+    }
+
+    #[test]
+    fn reviver_spawns_once_per_request_and_respects_cap() {
+        let mut r = Reviver::default();
+        // Same stalled request spawns once, never repeatedly every two ticks.
+        assert!(!r.should_spawn(7, 1));
+        assert!(r.should_spawn(7, 1));
+        assert!(!r.should_spawn(7, 2));
+        assert!(!r.should_spawn(7, 2));
+        assert!(!r.should_spawn(7, 2));
+
+        // A new stalled request while still below MAX_PROBES can revive once.
+        assert!(!r.should_spawn(8, 2));
+        assert!(r.should_spawn(8, 2));
+        assert!(!r.should_spawn(8, 3));
+
+        // Once MAX_PROBES live threads are stuck, no further spawns happen until one exits.
+        assert!(!r.should_spawn(9, MAX_PROBES));
+        assert!(!r.should_spawn(9, MAX_PROBES));
+        assert!(r.should_spawn(9, MAX_PROBES - 1));
+
+        // Answering resets state cleanly.
+        assert!(!r.should_spawn(0, 1));
+        assert!(!r.should_spawn(7, 1));
+        assert!(r.should_spawn(7, 1));
     }
 }
