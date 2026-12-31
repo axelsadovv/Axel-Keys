@@ -361,7 +361,7 @@ fn train(phrases: &[String], gently: bool, revision: u64) -> Option<(TuneReport,
         }
         true
     };
-    let start = read(&s.me).tuned.clone().or_else(|| lock(&s.engine).base.clone());
+    let start = load_start(&s.me, &s.engine, |me| me.tuned.clone(), |e| e.base.clone());
     let lm = lock(&s.engine).lm.clone();
     let mut state = lm.state();
     let mut ex = vec![];
@@ -382,4 +382,56 @@ fn train(phrases: &[String], gently: bool, revision: u64) -> Option<(TuneReport,
         eprintln!("trained on {n}: {:?}", r.as_ref().map(|r| r.0));
     }
     r.map(|(report, layer)| (report, Box::new(layer), n))
+}
+
+/// Release `me` before locking `engine` so this matches `Job::Slips` (`engine` -> `me`).
+fn load_start<M, E, T>(
+    me: &std::sync::RwLock<M>,
+    engine: &std::sync::Mutex<E>,
+    tuned: impl FnOnce(&M) -> Option<T>,
+    base: impl FnOnce(&E) -> Option<T>,
+) -> Option<T> {
+    let saved = tuned(&read(me));
+    saved.or_else(|| base(&lock(engine)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Barrier, Mutex, RwLock, mpsc};
+
+    #[test]
+    fn load_start_does_not_deadlock_against_engine_then_me() {
+        let pair = Arc::new((Mutex::new(Some(7)), RwLock::new(None::<i32>)));
+        let gate = Arc::new(Barrier::new(2));
+        let (done_tx, done_rx) = mpsc::channel();
+
+        let p1 = pair.clone();
+        let g1 = gate.clone();
+        let tx1 = done_tx.clone();
+        std::thread::spawn(move || {
+            for _ in 0..2000 {
+                g1.wait();
+                let e = lock(&p1.0);
+                let mut m = write(&p1.1);
+                *m = None;
+                drop(m);
+                drop(e);
+            }
+            let _ = tx1.send(());
+        });
+
+        let p2 = pair.clone();
+        let g2 = gate.clone();
+        std::thread::spawn(move || {
+            for _ in 0..2000 {
+                g2.wait();
+                assert_eq!(load_start(&p2.1, &p2.0, |m| *m, |e| *e), Some(7));
+            }
+            let _ = done_tx.send(());
+        });
+
+        done_rx.recv_timeout(Duration::from_secs(5)).expect("deadlock on thread 1");
+        done_rx.recv_timeout(Duration::from_secs(5)).expect("deadlock on thread 2");
+    }
 }
