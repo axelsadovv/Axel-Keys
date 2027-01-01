@@ -788,8 +788,9 @@ impl Below {
 
 impl Paint {
     pub fn new(w: usize, h: usize, scale: f32) -> Paint {
-        // Typing goes first: never all of the processor.
-        let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).div_ceil(2).clamp(1, 4);
+        // Typing goes first: never all of the processor. Past six threads the picture gains little.
+        let all = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let threads = (all / 2 + 1).min(all.saturating_sub(1)).clamp(1, 6);
         Paint { pool: std::sync::Arc::new(Pool::new(threads)), ..Paint::sized(w, h, scale) }
     }
     fn sized(w: usize, h: usize, scale: f32) -> Paint {

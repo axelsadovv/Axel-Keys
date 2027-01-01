@@ -21,6 +21,7 @@ const ALL: &[Version] = &[
         number: "1.9.7",
         added: &[],
         fixed: &[
+            ("Стекло рисуется быстрее и плавнее", "Glass is drawn faster and more smoothly"),
             ("Тренировка «Свой текст» не застревает на «•», эмодзи и других знаках, которых нет на клавиатуре", "Own-text practice no longer sticks on bullets, emoji and other signs no keyboard types"),
             ("После внезапного сбоя окна или ввода программа перезапускается сама", "After the window or the input part crashes the program starts again by itself"),
             ("Свёрнутое окно на Wayland не рисует фон впустую", "A minimised window on Wayland no longer paints its background for nothing"),
