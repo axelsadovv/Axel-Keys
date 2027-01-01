@@ -58,12 +58,10 @@ fn main() {
     system::stop_running();
     if system::system() {
         unsafe {
-            let mut k = HKEY::default();
-            if RegCreateKeyW(HKEY_CURRENT_USER, system::RUN, &mut k).is_ok() {
-                let _ = RegDeleteValueW(k, system::NAME);
-                let _ = RegCloseKey(k);
-            }
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(system::UNINSTALL));
+            for key in [system::RUN, system::FSE, system::APPROVED] {
+                system::remove_value(key, system::NAME);
+            }
         }
         let _ = std::fs::remove_file(system::shortcut());
     }

@@ -12,6 +12,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 
 pub const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+/// FSE's choice "Start at log in" and Windows' record of a disabled start entry. Both keys exist
+/// only on some systems: they are opened, never created.
+pub const FSE: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\GamingConfiguration\Startup\Run");
+pub const APPROVED: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
 /// The same entry since 1.5.0, so an update replaces it.
 pub const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\AxelKeys";
 pub const NAME: PCWSTR = w!("Axel Keys");
@@ -70,6 +74,17 @@ pub unsafe fn put(k: HKEY, name: PCWSTR, v: &str) {
     let d: Vec<u8> = v.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
     unsafe {
         let _ = RegSetValueExW(k, name, None, REG_SZ, Some(&d));
+    }
+}
+
+/// Delete our value from a key if the key itself is there; the key and other values stay.
+pub unsafe fn remove_value(path: PCWSTR, name: PCWSTR) {
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyW(HKEY_CURRENT_USER, path, &mut k).is_ok() {
+            let _ = RegDeleteValueW(k, name);
+            let _ = RegCloseKey(k);
+        }
     }
 }
 
@@ -141,11 +156,62 @@ fn chosen(settings: &str) -> Option<bool> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use windows::core::HSTRING;
+
     #[test]
     fn language_of_the_settings_is_read() {
         assert_eq!(super::chosen(r#"{"theme":"Dark","lang":"En"}"#), Some(false));
         assert_eq!(super::chosen("{\n  \"lang\": \"Ru\"\n}"), Some(true));
         assert_eq!(super::chosen(r#"{"lang":"Auto"}"#), None);
         assert_eq!(super::chosen(""), None);
+    }
+
+    #[test]
+    fn only_our_value_of_an_existing_key_is_removed() {
+        struct Cleanup(String);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                unsafe {
+                    let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&self.0));
+                }
+            }
+        }
+        let base = format!(r"Software\AxelKeysTest\RemoveValue-{}", std::process::id());
+        let _clean = Cleanup(base.clone());
+        let (path, missing) = (HSTRING::from(format!(r"{base}\Run")), HSTRING::from(format!(r"{base}\Missing\Run")));
+        let key_exists = |key: &HSTRING| unsafe {
+            let mut k = HKEY::default();
+            let ok = RegOpenKeyW(HKEY_CURRENT_USER, key, &mut k).is_ok();
+            if ok {
+                let _ = RegCloseKey(k);
+            }
+            ok
+        };
+        let value_exists = |key: &HSTRING, name: PCWSTR| unsafe {
+            let mut k = HKEY::default();
+            if RegOpenKeyW(HKEY_CURRENT_USER, key, &mut k).is_err() {
+                return false;
+            }
+            let found = RegQueryValueExW(k, name, None, None, None, None).is_ok();
+            let _ = RegCloseKey(k);
+            found
+        };
+        unsafe {
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(&base));
+            let mut k = HKEY::default();
+            assert!(RegCreateKeyW(HKEY_CURRENT_USER, &path, &mut k).is_ok());
+            assert!(RegSetValueExW(k, NAME, None, REG_BINARY, Some(&[1u8; 12])).is_ok());
+            assert!(RegSetValueExW(k, w!("Other"), None, REG_BINARY, Some(&[0u8; 12])).is_ok());
+            let _ = RegCloseKey(k);
+
+            remove_value(PCWSTR(path.as_ptr()), NAME);
+            assert!(key_exists(&path));
+            assert!(!value_exists(&path, NAME));
+            assert!(value_exists(&path, w!("Other")));
+
+            remove_value(PCWSTR(missing.as_ptr()), NAME);
+            assert!(!key_exists(&missing));
+        }
     }
 }
