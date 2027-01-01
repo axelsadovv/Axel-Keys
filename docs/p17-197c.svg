@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="57" height="68" viewBox="0 1046 57 68"><style>.bar{transform-box:fill-box;transform-origin:left;animation:grow 1.4s cubic-bezier(.2,.8,.2,1) both}
+@keyframes grow{from{transform:scaleX(0)}}
+text{font-family:"Segoe UI Variable Text","Segoe UI",-apple-system,Ubuntu,Roboto,sans-serif;fill:#fff;text-anchor:middle}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style><image href="data:image/webp;base64,UklGRhIBAABXRUJQVlA4IAYBAACwDgCdASpyAIgAPkkkjUWioiESONS0KASEtLdwG3w6JtaoTFggElSzlxuM3MmxrUZhCYqRoo9WXSeI2nS76tT94AoYBswKo6PmtK0z4UezTAXJJpzLiNaSRHkLKz+HvFIHJvEsku8nVuI34IXlvCZojjwfucevzBN/hCZvHAAA/vc8FwwRdQ0g13vrk/HJFhTavZAS/FPzO2yJytEbFL+LJNoC9kz93JO3UdKsO1opcGF3Mo8v+OQ+tYFyCAiE+V0OwTgna0H+KfyNoY3oVc1EdZEkAdzGvDhwucsqmX/HdtijVjZkUj0gQnbQWvqKsex9Ptsg63kfn5L2novlaHnrYai84AAA" x="0" y="1046" width="57" height="68"/></svg>
