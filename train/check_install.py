@@ -4,7 +4,7 @@ the encrypted one of 1.7.3 and 1.7.4 gone. Each case gets a LOCALAPPDATA and APP
 then leaves the registry and the Start menu alone, and this script makes sure it did.
 Usage: python train/check_install.py AxelKeysSetup.exe target/clean/release/axelkeys.exe [model.bin]
 The model is the one given to `prep installer`, model/compact.bin unless named. Keep the unchanged old installers as target/AxelKeysSetup-1.5.{0,1,2}.exe and -1.6.0.exe, -1.7.0.exe, -1.7.1.exe, -1.7.2.exe,
--1.7.3.exe, -1.7.4.exe, -1.8.0.exe, -1.9.0.exe, -1.9.1.exe, -1.9.2.exe, -1.9.3.exe, -1.9.4.exe, -1.9.5.exe and -1.9.6.exe. It also checks that no library planted next to the setup or an installed program gets
+-1.7.3.exe, -1.7.4.exe, -1.8.0.exe, -1.9.0.exe, -1.9.1.exe, -1.9.2.exe, -1.9.3.exe, -1.9.4.exe, -1.9.5.exe, -1.9.6.exe and -1.9.7.exe. It also checks that no library planted next to the setup or an installed program gets
 into it (train/check_dlls.py), and that the setup leaves a newer installation alone.
 
 Set AXELKEYS_OLD when the old setups are not in target.
@@ -41,6 +41,7 @@ LEGACY = {
     "1.9.4": "170396dee84a4a90282f8748cdf5bd3d896f7650c49c49b433ed39ffbae1e16f",
     "1.9.5": "0f176a7b7fb7aedc2ac1fd2f4ad563c0b2f321c4eceb058641e649cf607b8ba0",
     "1.9.6": "5ff9296fab6e3bfec7bdb349abe6bca7d612ebb08bc95e0497db8364b7a1cce6",
+    "1.9.7": "ea3c518f934d7823ea22ecace51dced8c51fa787494225a674022e8c15d9a90e",
 }
 # Where the released setups lie, `target` unless named.
 OLD = Path(os.environ.get("AXELKEYS_OLD", "target"))
@@ -64,7 +65,7 @@ def old_files(version, folder, env):
         subprocess.run([source, "--install", "--no-autostart"], env=env, check=True, timeout=90)
         assert len(list(folder.glob("model-*.axk"))) == 1
         return
-    if version in ("1.6.0", "1.7.0", "1.7.1", "1.7.2", "1.8.0", "1.9.0", "1.9.1", "1.9.2", "1.9.3", "1.9.4", "1.9.5", "1.9.6"):
+    if version in ("1.6.0", "1.7.0", "1.7.1", "1.7.2", "1.8.0", "1.9.0", "1.9.1", "1.9.2", "1.9.3", "1.9.4", "1.9.5", "1.9.6", "1.9.7"):
         # Our own setup: into a LOCALAPPDATA of its own it leaves registry and shortcuts alone.
         subprocess.run([source, "--install", "--no-autostart"], env=env, check=True, timeout=90)
         assert digest(folder / MODEL) == MODEL_HASH
