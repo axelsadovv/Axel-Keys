@@ -1,13 +1,15 @@
 //! The icons of the programs on the «Programs» page, so that they can be told apart at a glance.
 //! Only where the program file is kept is remembered, beside the list of names; nothing is sent.
+use crate::shared::lock;
 use crate::store;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Mutex;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::ProcessStatus::EnumProcesses;
 use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows::Win32::UI::Shell::SHDefExtractIconW;
@@ -62,7 +64,7 @@ fn look_for(names: &[String]) {
         for (name, path) in &found {
             note(name, path);
         }
-        let seen = crate::shared::lock(&crate::probe::SEEN).clone();
+        let seen = lock(&crate::probe::SEEN).clone();
         store::save_programs(&seen);
     }
 }
@@ -134,35 +136,75 @@ fn straight(mut px: Vec<u32>) -> Option<Vec<u32>> {
 /// The path an icon was read from, and the icon, if the file has one.
 type Kept = HashMap<String, (String, Option<Rc<Vec<u32>>>)>;
 thread_local!(static ICONS: RefCell<Kept> = RefCell::default());
-// Names already looked for among the running programs: the search is made once, not every frame.
-thread_local!(static SOUGHT: RefCell<HashSet<String>> = RefCell::default());
+// The file each name was last asked for: a program is looked for and read once, not every frame.
+thread_local!(static ASKED: RefCell<HashMap<String, Option<String>>> = RefCell::default());
 
-/// The icons of the listed programs, in the same order. A file is read again only when the program
-/// has moved, as one that updates itself does.
+/// A name, the file it was read from and the icon in it.
+type Read = (String, String, Option<Vec<u32>>);
+/// What the reading thread has finished and the window has not taken yet.
+static READ: Mutex<Vec<Read>> = Mutex::new(Vec::new());
+
+/// The icons of the listed programs, in the same order; those still being read are none for now. A
+/// file is read again only when the program has moved, as one that updates itself does.
 pub fn of(names: &[String]) -> Vec<Option<Rc<Vec<u32>>>> {
-    ICONS.with_borrow_mut(|kept| {
-        let unsought: Vec<String> = SOUGHT.with_borrow_mut(|s| names.iter().filter(|n| !s.contains(*n) && s.insert((*n).clone())).cloned().collect());
-        if !unsought.is_empty() {
-            look_for(&unsought);
-        }
+    let wanted: Vec<(String, Option<String>)> = ASKED.with_borrow(|asked| {
         names
             .iter()
-            .map(|n| {
-                paths(|all| {
-                    let now = all.get(n)?;
-                    if kept.get(n).is_none_or(|k| k.0 != *now) {
-                        kept.insert(n.clone(), (now.clone(), extract(now).map(Rc::new)));
-                    }
-                    kept.get(n)?.1.clone()
-                })
+            .filter_map(|n| {
+                let now = path(n);
+                (asked.get(n) != Some(&now)).then(|| (n.clone(), now))
             })
             .collect()
+    });
+    if !wanted.is_empty() {
+        let unsought: Vec<String> = wanted.iter().filter(|w| w.1.is_none()).map(|w| w.0.clone()).collect();
+        look_for(&unsought);
+        ask(wanted.into_iter().map(|(n, _)| (n.clone(), path(&n))).collect());
+    }
+    ICONS.with_borrow_mut(|kept| {
+        for (name, from, px) in std::mem::take(&mut *lock(&READ)) {
+            kept.insert(name, (from, px.map(Rc::new)));
+        }
+        names.iter().map(|n| kept.get(n)?.1.clone()).collect()
     })
+}
+
+/// Reading an icon opens the program file, and a virus scanner may look through all of it first:
+/// dozens of them take seconds, which the window must not stand still for.
+fn ask(wanted: Vec<(String, Option<String>)>) {
+    ASKED.with_borrow_mut(|asked| asked.extend(wanted.iter().cloned()));
+    let files: Vec<(String, String)> = wanted.into_iter().filter_map(|(n, p)| Some((n, p?))).collect();
+    if files.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("icons".into()).spawn(move || unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        for (name, from) in files {
+            let px = extract(&from);
+            lock(&READ).push((name, from, px));
+            // Each one is shown as soon as it is there.
+            crate::window::updates_changed();
+        }
+        if com.is_ok() {
+            CoUninitialize();
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_come_after_the_page_without_holding_it() {
+        let names = ["icons-test-explorer".to_string()];
+        note(&names[0], r"C:\Windows\explorer.exe");
+        let asked = std::time::Instant::now();
+        while of(&names)[0].is_none() {
+            assert!(asked.elapsed().as_secs() < 30, "the icon never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
 
     #[test]
     fn a_program_of_windows_has_an_icon() {

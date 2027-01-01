@@ -1104,3 +1104,71 @@ fn sliders_do_not_scroll_the_page() {
     unsafe { DestroyWindow(hwnd).unwrap() };
     assert!(dragged > 60 && moved == 0, "{moved} of {dragged}");
 }
+
+/// Quick walking between the tabs in a window that really gets its frames (it stands far outside
+/// the screen): no frame may stall.
+#[test]
+#[ignore]
+fn tabs_do_not_stall() {
+    use std::time::{Duration, Instant};
+    // AXELKEYS_REAL=1: with a copy of a real profile lying in AXELKEYS_DATA.
+    let real = std::env::var_os("AXELKEYS_REAL").map(|_| (store::load_settings(), store::load_stats()));
+    test_profile();
+    if let Some((settings, stats)) = real {
+        *crate::write(&shared().settings) = settings;
+        *lock(&shared().stats) = stats;
+        *lock(&crate::probe::SEEN) = store::load_programs();
+    }
+    crate::set_lang(UiLang::Ru);
+    let inst = unsafe { GetModuleHandleW(None).unwrap() };
+    let at = if std::env::var_os("AXELKEYS_ONSCREEN").is_some() { 40 } else { -20000 };
+    let hwnd = unsafe {
+        let h = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, at, at, 1080, 740, None, None, Some(inst.into()), None).unwrap();
+        let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        h
+    };
+    let pump = || unsafe {
+        let mut m = MSG::default();
+        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+            DispatchMessageW(&m);
+        }
+    };
+    let mut gfx = Gfx::new(hwnd.0 as isize, inst.0 as isize, 1080, 740, false).unwrap();
+    gfx.send_to_window();
+    let mut v = View { ui: Ui::new(gfx, 1.0, 0.0, false), pages: Pages::new(Page::Home), w: 1080, h: 740 };
+    let all = [Page::Home, Page::Train, Page::Text, Page::Keys, Page::Sounds, Page::Programs, Page::Design, Page::Settings];
+    let mut worst = [(Duration::ZERO, Duration::ZERO); 8];
+    let mut slow = 0;
+    // A fixed order of jumps, from a lazy one to a frantic one.
+    for (frames, rounds) in [(20, 4), (6, 12), (2, 30), (1, 60)] {
+        for step in 0..rounds * all.len() {
+            let i = (step * 3 + step / all.len()) % all.len();
+            v.pages.page = all[i];
+            for _ in 0..frames {
+                pump();
+                v.ui.begin(1080.0, 740.0, Events::default(), 0.016);
+                let t = Instant::now();
+                v.pages.show(&mut v.ui);
+                let page = t.elapsed();
+                if page > Duration::from_millis(40) {
+                    println!("page {:?} took {page:?}", all[i]);
+                }
+                let t = Instant::now();
+                v.ui.end();
+                let drawn = t.elapsed();
+                if page + drawn > Duration::from_millis(100) {
+                    slow += 1;
+                    println!("slow: {:?} page {page:?} draw {drawn:?} (every {frames} frames, step {step})", all[i]);
+                }
+                let w = &mut worst[i];
+                *w = (w.0.max(page), w.1.max(drawn));
+            }
+        }
+    }
+    for (p, w) in all.iter().zip(worst) {
+        println!("{p:?}: page {:?}, draw {:?}", w.0, w.1);
+    }
+    drop(v);
+    unsafe { DestroyWindow(hwnd).unwrap() };
+    assert_eq!(slow, 0);
+}
