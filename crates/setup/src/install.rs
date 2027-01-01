@@ -9,6 +9,7 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
 use windows::core::{HSTRING, Interface, PCWSTR, w};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -46,6 +47,11 @@ fn noted(folder: &Path) -> Option<bool> {
         "0" => Some(false),
         _ => None,
     }
+}
+
+/// Whether a copy of the program runs now.
+pub fn running() -> bool {
+    unsafe { FindWindowW(w!("AxelKeysMain"), None).is_ok() }
 }
 
 pub fn start(arg: Option<&str>) {

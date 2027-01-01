@@ -21,6 +21,7 @@ const ALL: &[Version] = &[
         number: "1.9.7",
         added: &[],
         fixed: &[
+            ("Тренировка «Свой текст» не застревает на «•», эмодзи и других знаках, которых нет на клавиатуре", "Own-text practice no longer sticks on bullets, emoji and other signs no keyboard types"),
             ("Окно не зависает на пару секунд при первом открытии вкладки «Программы»", "The window no longer freezes for seconds when the Programs tab opens for the first time"),
             ("Не задваивает первую букву слова («пПривет»), если начало прошло мимо программы", "No doubled first letter («пПривет») when the start of a word went by unseen"),
             ("Реже пропускает первое слово, когда поле ввода меняется прямо во время набора", "Skips the first word less often when the field changes while you type"),

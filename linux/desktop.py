@@ -235,9 +235,13 @@ class AxelWindow(Gtk.Window):
         return True
 
     def restart(self):
-        state=self.get_window().get_state() if self.get_window() else 0
-        self.again=['--hidden'] if not self.get_visible() else ['--autostart'] if state & Gdk.WindowState.ICONIFIED else []
+        self.again=self.shown_as()
         self.quit()
+
+    def shown_as(self):
+        """The arguments that start a new copy with its window as this one has it."""
+        state=self.get_window().get_state() if self.get_window() else 0
+        return ['--hidden'] if not self.get_visible() else ['--autostart'] if state & Gdk.WindowState.ICONIFIED else []
 
     def use_layer(self,data,save=True):
         new=Channel()
@@ -999,7 +1003,7 @@ class AxelWindow(Gtk.Window):
 
     def fail(self,text):
         if self.dead:return
-        self.dead=True;self.error=text;self.was_shown=self.get_visible()
+        self.dead=True;self.error=text;self.was=self.shown_as()
         GLib.idle_add(self.finish)
 
     def close(self,*unused):
@@ -1054,7 +1058,7 @@ def main():
         # A part that died while running: once in ten minutes the program starts again by itself.
         if error and time.time()-float(os.environ.get('AXEL_KEYS_CRASHED',0))>600:
             os.environ['AXEL_KEYS_CRASHED']=str(time.time())
-            win.again=[] if win.was_shown else ['--hidden'];error=None
+            win.again=win.was;error=None
     except Exception as exc:
         en=saved_language()=='en'
         why=diagnose()

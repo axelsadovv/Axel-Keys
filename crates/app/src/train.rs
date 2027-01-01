@@ -86,10 +86,19 @@ fn pieces(word: &str) -> Vec<String> {
     letters.chunks(MOST).map(|c| c.iter().collect()).collect()
 }
 
+/// Whether the person is at the window. Tests have no focus to speak of.
+fn watched() -> bool {
+    cfg!(test) || crate::window::FOCUSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Signs no key of a usual keyboard types, as their plain kin: a pasted text can be typed whole.
 fn typable(text: &str) -> String {
+    // Bullets, arrows, emoji and unseen marks are on no key and would hold the test forever.
+    let typed = |c: &char| {
+        c.is_ascii() || c.is_alphanumeric() || c.is_whitespace() || "«»“”„‘’‚—–−‑…№₽€£§°".contains(*c)
+    };
     text.chars()
-        .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{feff}'))
+        .filter(typed)
         .map(|c| match c {
             '«' | '»' | '“' | '”' | '„' => "\"".to_string(),
             '‘' | '’' | '‚' => "'".to_string(),
@@ -656,7 +665,8 @@ impl Trainer {
     /// Something runs against the clock: frames must come even in economy mode. Also while the
     /// last marks of a game fade and while a dictionary is on its way.
     pub fn busy(&self) -> bool {
-        self.running() || self.waiting || self.rain.as_ref().is_some_and(|r| r.hurt > 0.0 || !r.gone.is_empty())
+        // A test in a window behind other work only counts its seconds.
+        self.running() && watched() || self.waiting || self.rain.as_ref().is_some_and(|r| r.hurt > 0.0 || !r.gone.is_empty())
     }
 
     /// Escape and the button: a game ends with its points, a test makes room for a new text.
@@ -946,7 +956,7 @@ impl Trainer {
         }
         self.input(ui, &set.drill, ru, now);
         let busy = self.running();
-        ui.moving |= busy;
+        ui.moving |= busy && watched();
         // While typing, everything but the text fades away; moving the mouse brings it back.
         if ui.e.mouse != self.mouse {
             (self.mouse, self.moved) = (ui.e.mouse, Some(now));
@@ -2389,6 +2399,11 @@ mod tests {
 
     /// No letter ever comes out twice, whatever the settings: typed cleanly, mended by the person
     /// with Backspace, or erased and retyped by the program as its corrections do.
+    #[test]
+    fn a_pasted_list_can_be_typed() {
+        assert_eq!(typable("• молоко ✔️ 🍞 №5 — «да»"), " молоко   №5 - \"да\"");
+    }
+
     #[test]
     fn no_double_letters_in_any_settings() {
         let modes = [DrillMode::Time, DrillMode::Words, DrillMode::Duel, DrillMode::Clean, DrillMode::Weak, DrillMode::Custom, DrillMode::Sayings];

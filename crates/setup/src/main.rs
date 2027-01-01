@@ -90,7 +90,8 @@ fn main() {
     if has("--install") {
         let r = install::install(!has("--no-autostart"));
         // After an update the program goes on by itself, and even if it failed the old one does.
-        if has("--start") {
+        // One that was never closed still runs: a second start would only open its window.
+        if has("--start") && (r.is_ok() || !install::running()) {
             install::start(has("--updates").then_some("--updates"));
         }
         std::process::exit(r.is_err() as i32);
