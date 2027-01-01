@@ -300,7 +300,7 @@ mod tests {
         assert!(read(w!("UninstallString")).ends_with("Uninstall.exe\""));
         assert!(read(w!("QuietUninstallString")).ends_with("Uninstall.exe\" --quiet"));
         unsafe {
-            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, w!(r"Software\AxelKeysTest"));
+            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(KEY));
         }
         let to = folder.join("a.lnk");
         link(&std::env::current_exe().unwrap(), &to).unwrap();
