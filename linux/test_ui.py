@@ -251,6 +251,10 @@ def decisions(folder):
     session = SimpleNamespace(name=lambda: 'mozc', previous='xkb:us::eng')
     w = window(session=session); Window.check(w)
     assert 'disconnect_input' in w.done and w.held_off and memory.exists()
+    # A layout changed by the desktop, seen before its signal, is no other input method.
+    w = window(session=SimpleNamespace(name=lambda: 'xkb:ru::rus', previous='xkb:us::eng')); Window.check(w)
+    assert not w.held_off and 'disconnect_input' not in w.done and w.lost == 1
+    w = window(session=session); Window.check(w)
     # Having stepped aside, a closed window quits: nothing would be left to stay for.
     w.done.clear(); w.session = None; Window.close(w); assert w.done == ['quit']
     # No engine at all is IBus restarting, with reconnecting switched off too.

@@ -512,7 +512,8 @@ class AxelWindow(Gtk.Window):
                 if self.lost:
                     self.lost=0;self.configure_composer()
             # No engine at all is IBus restarting, never a choice of the person.
-            elif not name or self.rules.reconnect and name==self.session.previous:
+            # A plain layout is the desktop changing the layout, maybe before we heard of it.
+            elif not name or self.rules.reconnect and name.startswith('xkb:'):
                 self.lost+=1
                 if self.lost==1:self.stop_composer()
                 # While the cooldown is active, keep the session available for

@@ -78,6 +78,7 @@ class Channel:
         self.pause = None
         self.rules = self.on_word = None
         self.sync_lists=False
+        self.forget=False
 
     def index_lists(self,lists):
         self.lists=lists
@@ -141,13 +142,20 @@ class Channel:
         return json.loads(line) if line else None
 
     def feedback_reset(self):
-        if self.ready:
+        self.forget=True
+        self.sync_forget()
+
+    def sync_forget(self):
+        """A busy engine is no dead one: what is still to be forgotten goes with the next word."""
+        if self.ready and getattr(self,'forget',False):
             try:
-                if self.request(dict(forget_feedback=True)) is not True:self.ready=False
+                if self.request(dict(forget_feedback=True)) is True:self.forget=False
             except (OSError,ValueError):self.ready=False
 
     def returned(self,typed,offered):
         if not self.ready or not self.rules or not self.rules.feedback:return
+        self.sync_forget()
+        if getattr(self,'forget',False):return
         pair=[typed.rstrip(),offered.rstrip()]
         if all(2<=len(s)<=34 and s.isalpha() for s in pair):
             try:self.request(dict(returned=pair))
@@ -160,6 +168,7 @@ class Channel:
         if word and not WORD.fullmatch(word):return None
         key=word.casefold()
         if key in self.tab_only and not explicit:return None
+        self.sync_forget()
         try:
             if self.sync_lists:
                 if self.request(dict(lists=self.lists)) is not True:return None
@@ -728,7 +737,7 @@ class Session:
         self.factory = IBus.Factory.new(self.conn)
         self.factory.add_engine(NAME, Axel.__gtype__)
         obj = IBus.Component.new('org.freedesktop.IBus.AxelKeysDesktop',
-            'Axel Keys', '1.9.6', '', '', '', '', '')
+            'Axel Keys', '1.9.7', '', '', '', '', '')
         obj.add_engine(IBus.EngineDesc(name=NAME, longname='Axel Keys',
             language='en', layout='default', icon=str(BASE/'axel.png'), symbol='Ax',
             description='Axel Keys · русский и английский'))

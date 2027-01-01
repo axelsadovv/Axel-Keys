@@ -321,6 +321,8 @@ pub fn run() {
                         // The new field is asked what it shows: see `hear`.
                         i.t.ask_again();
                         i.moved = i.ask();
+                        // Tab must not write the ending offered for the other field.
+                        i.hide();
                     } else {
                         if m.wParam.0 == NEW_WINDOW {
                             (i.all, i.selected) = (false, false);
@@ -332,8 +334,8 @@ pub fn run() {
                         }
                         let tabbed = i.tabbed.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
                         // Letters typed here before we began to read belong to the next word.
-                        let passed = m.wParam.0 == NEW_WINDOW
-                            && i.passed.take().is_some_and(|(t, w)| t.elapsed() < Duration::from_secs(2) && w == focus().0.0 as isize);
+                        // News of the focus in that window may follow the news of the window itself.
+                        let passed = i.passed.is_some_and(|(t, w)| t.elapsed() < Duration::from_secs(2) && w == focus().0.0 as isize);
                         i.lose(begins_word(inside, m.wParam.0 == NEW_WINDOW, typing) && !passed);
                         if tabbed && m.wParam.0 != NEW_WINDOW {
                             i.t.assume_start();
@@ -509,7 +511,7 @@ fn handle(k: Key) -> bool {
                 if (crate::window::FOCUSED.load(Relaxed) || gate.checked()) && !injected {
                     i.sound(k.vk);
                 }
-                if !injected && types(k.vk) && !is_down(VK_CONTROL) && !is_down(VK_MENU) && !is_down(VK_LWIN) {
+                if !injected && !gate.app.load(SeqCst) && types(k.vk) && !is_down(VK_CONTROL) && !is_down(VK_MENU) && !is_down(VK_LWIN) {
                     // Only that a letter went by here and when: which one is not read.
                     i.passed = Some((Instant::now(), focus().0.0 as isize));
                 }
@@ -902,6 +904,7 @@ impl Input {
             return false;
         }
         self.sound(vk);
+        self.passed = None;
         KEYS.fetch_add(1, Relaxed);
         let held = !self.physical.press(vk);
         self.tabbed = None;
@@ -1557,7 +1560,8 @@ impl Input {
     /// The person's own word instead of the last correction, or our word again after that.
     fn toggle(&mut self) -> bool {
         let s = shared();
-        if !s.gate.open() {
+        // Not while a field the focus has jumped to has yet to show the word.
+        if !s.gate.open() || self.moved.is_some() {
             return false;
         }
         let Some((a, edit)) = self.t.toggle() else { return false };
@@ -1602,7 +1606,7 @@ impl Input {
     fn accept(&mut self) -> bool {
         let s = shared();
         let Some(g) = lock(&s.suggestion).take() else { return false };
-        if self.is_late() || !g.shown || g.version != self.t.version || !s.gate.open() || self.address() {
+        if self.is_late() || self.moved.is_some() || !g.shown || g.version != self.t.version || !s.gate.open() || self.address() {
             s.overlay.send(Show::Hide);
             return false;
         }

@@ -217,14 +217,26 @@ impl Tracker {
     }
 
     /// `field`, the text before the cursor, ends with the word being typed, or with its beginning
-    /// when the answer is older than the last letters.
-    pub fn shown_in(&self, field: &str) -> bool {
-        let word = self.split().0.len();
-        self.text
-            .char_indices()
-            .map(|(i, c)| i + c.len_utf8())
-            .any(|end| end > word && field.ends_with(&self.text[..end]))
-            || self.split().1.is_empty() && !self.text.is_empty() && field.ends_with(&self.text)
+    /// when the answer is older than the last letters: the focus moved but the word is still there.
+    /// When the field does not show what was typed before the word, that part is forgotten: a
+    /// correction must never reach back into text that is not there.
+    pub fn shown_in(&mut self, field: &str) -> bool {
+        let (before, word) = self.split();
+        let ends = |t: &str| t.char_indices().rev().map(|(i, c)| i + c.len_utf8()).find(|&i| field.ends_with(&t[..i]));
+        if word.is_empty() {
+            return !self.text.is_empty() && field.ends_with(&self.text);
+        }
+        let Some(seen) = ends(word) else { return false };
+        let older = &field[..field.len() - seen];
+        // The field shows only its last characters, so a long enough tail of the old text will do.
+        let same = older.ends_with(before) || older.chars().count() >= 8 && before.ends_with(older);
+        if !same {
+            let word = word.to_string();
+            self.lose(true);
+            word.chars().for_each(|c| self.push(c));
+            self.asked = true;
+        }
+        true
     }
 
     /// The field says what stands before the cursor (its last characters; `whole` when that is all
@@ -746,13 +758,23 @@ pub fn diff(was: &str, now: &str) -> Edit {
 mod tests {
     #[test]
     fn a_word_stays_only_in_a_field_that_shows_it() {
-        let mut t = super::Tracker::new();
-        t.lose(true);
-        "ghb".chars().for_each(|c| t.push(c));
+        let typed = |text: &str| {
+            let mut t = Tracker::new();
+            t.lose(true);
+            text.chars().for_each(|c| t.push(c));
+            t
+        };
         // The editing box of a table cell, maybe answering before the last letters.
+        let mut t = typed("ghb");
         assert!(t.shown_in("ghb") && t.shown_in("g"));
         // The next box of a code field, or another field altogether.
         assert!(!t.shown_in("") && !t.shown_in("12"));
+        // A new cell shows the word alone: what was typed before it is forgotten.
+        let mut t = typed("привет g");
+        assert!(t.shown_in("g") && t.split() == ("", "g"));
+        // The same field shows the old text too.
+        let mut t = typed("привет g");
+        assert!(t.shown_in("привет g") && t.split() == ("привет ", "g"));
     }
 
     use super::*;

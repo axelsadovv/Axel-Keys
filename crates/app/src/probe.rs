@@ -326,8 +326,12 @@ fn front_process() -> u32 {
 
 /// Two threads held by one program are enough: the one that hung and the one that tried again.
 /// The rest are left for the other programs, so their fields are still checked.
+fn holds_enough(asking: &[u32], process: u32) -> bool {
+    asking.iter().filter(|&&p| p == process).count() >= 2
+}
+
 fn may_revive(live: usize, asking: &[u32], front: u32) -> bool {
-    live < MAX_PROBES && asking.iter().filter(|&&p| p == front).count() < 2
+    live < MAX_PROBES && !holds_enough(asking, front)
 }
 
 /// Start the thread that asks other programs about their fields.
@@ -347,7 +351,9 @@ pub fn start() -> std::sync::mpsc::Sender<Ask> {
 pub fn revive() {
     static LAST: AtomicU32 = AtomicU32::new(0);
     let s = shared();
-    let open = s.gate.waiting().filter(|_| s.gate.hook.load(SeqCst)).unwrap_or(0);
+    // Only a question someone will answer: with the hook in for the layout key alone, none is asked.
+    let asked = s.gate.hook.load(SeqCst) && (s.gate.app.load(SeqCst) || !s.gate.mute.load(SeqCst));
+    let open = s.gate.waiting().filter(|_| asked).unwrap_or(0);
     if LAST.swap(open, SeqCst) == open
         && open != 0
         && may_revive(LIVE_PROBES.load(SeqCst), &lock(&ASKING), front_process())
@@ -369,7 +375,13 @@ fn run(rx: Receiver<Ask>) {
             let _ = u.SetTransactionTimeout(400);
         }
         while let Ok(first) = rx.recv() {
-            let _busy = Busy::on(front_process());
+            // A program that holds two threads already is not asked by a third: the question waits.
+            let front = front_process();
+            let held = holds_enough(&lock(&ASKING), front);
+            if held {
+                continue;
+            }
+            let _busy = Busy::on(front);
             // Only the newest question of each kind matters.
             let (mut field, mut before, mut tail, mut marked) = (None, false, None, None);
             let mut next = Some(first);
