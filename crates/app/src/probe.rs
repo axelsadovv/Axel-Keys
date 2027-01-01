@@ -4,7 +4,7 @@ use crate::apps::{self, Class};
 use crate::input;
 use crate::shared::*;
 use crate::store::{GameMode, LayoutKey, Settings};
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::*};
+use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering::*};
 use std::sync::mpsc::Receiver;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -289,10 +289,56 @@ fn remember(v: &mut Vec<(String, Class)>, name: &str, class: Class) -> bool {
     was != Some(class)
 }
 
+/// Most threads asking fields at once, those held by hung programs included.
+const MAX_PROBES: usize = 6;
+static LIVE_PROBES: AtomicUsize = AtomicUsize::new(0);
+/// The process in front for each question a probe thread is busy with right now.
+static ASKING: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+struct LiveProbe;
+impl Drop for LiveProbe {
+    fn drop(&mut self) {
+        LIVE_PROBES.fetch_sub(1, SeqCst);
+    }
+}
+
+struct Busy(u32);
+impl Busy {
+    fn on(process: u32) -> Busy {
+        lock(&ASKING).push(process);
+        Busy(process)
+    }
+}
+impl Drop for Busy {
+    fn drop(&mut self) {
+        let mut asking = lock(&ASKING);
+        if let Some(i) = asking.iter().position(|&p| p == self.0) {
+            asking.swap_remove(i);
+        }
+    }
+}
+
+fn front_process() -> u32 {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+    process
+}
+
+/// Two threads held by one program are enough: the one that hung and the one that tried again.
+/// The rest are left for the other programs, so their fields are still checked.
+fn may_revive(live: usize, asking: &[u32], front: u32) -> bool {
+    live < MAX_PROBES && asking.iter().filter(|&&p| p == front).count() < 2
+}
+
 /// Start the thread that asks other programs about their fields.
 pub fn start() -> std::sync::mpsc::Sender<Ask> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let _ = std::thread::Builder::new().name("probe".into()).spawn(move || run(rx));
+    LIVE_PROBES.fetch_add(1, SeqCst);
+    let guard = LiveProbe;
+    let _ = std::thread::Builder::new().name("probe".into()).spawn(move || {
+        let _guard = guard;
+        run(rx);
+    });
     tx
 }
 
@@ -302,7 +348,10 @@ pub fn revive() {
     static LAST: AtomicU32 = AtomicU32::new(0);
     let s = shared();
     let open = s.gate.waiting().filter(|_| s.gate.hook.load(SeqCst)).unwrap_or(0);
-    if LAST.swap(open, SeqCst) == open && open != 0 {
+    if LAST.swap(open, SeqCst) == open
+        && open != 0
+        && may_revive(LIVE_PROBES.load(SeqCst), &lock(&ASKING), front_process())
+    {
         *lock(&s.probe) = start();
         s.ask(Ask::Field(open, s.gate.app.load(SeqCst)));
         LAST.store(0, SeqCst);
@@ -320,6 +369,7 @@ fn run(rx: Receiver<Ask>) {
             let _ = u.SetTransactionTimeout(400);
         }
         while let Ok(first) = rx.recv() {
+            let _busy = Busy::on(front_process());
             // Only the newest question of each kind matters.
             let (mut field, mut before, mut tail, mut marked) = (None, false, None, None);
             let mut next = Some(first);
@@ -973,5 +1023,17 @@ mod tests {
         assert!(gate.answer(n, true, false));
         assert_eq!(switch_gate(&gate, true, false, false, true, false), (false, true));
         assert!(!gate.open() && !gate.certain() && !gate.answer(n, true, false));
+    }
+
+    #[test]
+    fn a_program_that_hangs_does_not_take_every_probe_thread() {
+        // The first thread hangs on program 7: one more tries.
+        assert!(may_revive(1, &[7], 7));
+        // Both are held by it: no third, however long it stays in front.
+        assert!(!may_revive(2, &[7, 7], 7));
+        // Another program in front still gets a thread of its own.
+        assert!(may_revive(2, &[7, 7], 8));
+        assert!(may_revive(3, &[7, 7, 8], 8));
+        assert!(!may_revive(MAX_PROBES, &[7, 7, 8, 8, 9], 10));
     }
 }
