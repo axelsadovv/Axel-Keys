@@ -21,6 +21,7 @@ const ALL: &[Version] = &[
         number: "1.9.7",
         added: &[],
         fixed: &[
+            ("Окно не зависает на пару секунд при первом открытии вкладки «Программы»", "The window no longer freezes for seconds when the Programs tab opens for the first time"),
             ("Не задваивает первую букву слова («пПривет»), если начало прошло мимо программы", "No doubled first letter («пПривет») when the start of a word went by unseen"),
             ("Реже пропускает первое слово, когда поле ввода меняется прямо во время набора", "Skips the first word less often when the field changes while you type"),
             ("Оторванная пробелом буква возвращается в слово: «п ривет» → «привет»", "A letter torn off by a space goes back to its word: «п ривет» → «привет»"),

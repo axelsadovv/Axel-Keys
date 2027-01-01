@@ -171,7 +171,7 @@ def shell(folder):
         assert settle(s, -1000, -1000, 400) and s.only and 50 <= s.wake <= 200, (s.only, s.wake)
         for _ in range(3):
             s.tick()
-            assert s.painted in (1, 2, 3) and s.only, (s.painted, s.only)
+            assert s.painted in (1, 2, 3, 4) and s.only, (s.painted, s.only)
         # A hand over what can be pressed, and none once the pointer has left.
         for _ in range(3):
             frame(s, 100, 591)

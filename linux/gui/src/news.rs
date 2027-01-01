@@ -21,6 +21,8 @@ const ALL: &[Version] = &[
         number: "1.9.7",
         added: &[],
         fixed: &[
+            ("После внезапного сбоя окна или ввода программа перезапускается сама", "After the window or the input part crashes the program starts again by itself"),
+            ("Свёрнутое окно на Wayland не рисует фон впустую", "A minimised window on Wayland no longer paints its background for nothing"),
             ("Переключение раскладки больше не выключает ввод само по себе", "Changing the layout no longer turns input off by itself"),
             ("Оторванная пробелом буква возвращается в слово: «п ривет» → «привет»", "A letter torn off by a space goes back to its word: «п ривет» → «привет»"),
             ("Переключатель «Сама облегчать графику» назван понятнее: «Упрощать фон при тормозах»", "A clearer name for a switch: «Simplify the background when slow»"),

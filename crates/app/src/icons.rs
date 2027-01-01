@@ -163,7 +163,10 @@ pub fn of(names: &[String]) -> Vec<Option<Rc<Vec<u32>>>> {
     }
     ICONS.with_borrow_mut(|kept| {
         for (name, from, px) in std::mem::take(&mut *lock(&READ)) {
-            kept.insert(name, (from, px.map(Rc::new)));
+            // A program that has moved meanwhile was asked for again: the older answer is dropped.
+            if ASKED.with_borrow(|asked| asked.get(&name).is_some_and(|p| p.as_ref() == Some(&from))) {
+                kept.insert(name, (from, px.map(Rc::new)));
+            }
         }
         names.iter().map(|n| kept.get(n)?.1.clone()).collect()
     })

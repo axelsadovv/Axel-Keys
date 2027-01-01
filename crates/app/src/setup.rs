@@ -2,6 +2,7 @@
 //! Installing and removing it are programs of their own: `crates/setup`. The start with Windows is
 //! turned on and off only here.
 use std::path::{Path, PathBuf};
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::ProcessStatus::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::Threading::*;
@@ -70,9 +71,7 @@ fn take_choice(folder: &Path) -> Option<bool> {
 
 pub fn open_folder(p: &Path) {
     let _ = std::fs::create_dir_all(p);
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(p), None, None, SW_SHOWNORMAL);
-    }
+    open_away(HSTRING::from(p));
 }
 
 /// The author's channel. The browser or Telegram opens it, not the program itself.
@@ -81,9 +80,19 @@ pub fn open_channel() {
     open_url(CHANNEL);
 }
 pub fn open_url(url: &str) {
-    unsafe {
-        ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, SW_SHOWNORMAL);
-    }
+    open_away(HSTRING::from(url));
+}
+
+/// Windows answers only when the other program has started, which can take seconds: the window
+/// does not wait for that.
+fn open_away(what: HSTRING) {
+    let _ = std::thread::Builder::new().name("open".into()).spawn(move || unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        ShellExecuteW(None, w!("open"), &what, None, None, SW_SHOWNORMAL);
+        if com.is_ok() {
+            CoUninitialize();
+        }
+    });
 }
 
 /// Memory that belongs to this process alone, in megabytes.

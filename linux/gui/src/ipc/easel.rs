@@ -73,7 +73,8 @@ impl Easel {
         self.photo=w>0 && h>0 && !data.is_empty();
         lock(&self.shelf.0).photo=Some((w,h,data));
     }
-    /// 1: the picture is as it was, 2: it has changed, 3: a newer one is still being painted.
+    /// 1: the picture is as it was, 2: it has changed, 3: a newer one is still being painted,
+    /// 4: it has changed and a newer one is still being painted.
     pub(super) fn draw(&mut self,ui:&mut Ui,s:&Settings,mouse:[f32;2])->u32 {
         let scene=paint::Scene {
             skin:s.skin,eco:s.eco,
@@ -100,7 +101,7 @@ impl Easel {
             self.picture[..shelf.ready.len()].copy_from_slice(&shelf.ready);
             self.shown=shelf.size;
             shelf.fresh=false;
-            2
+            if shelf.work.is_some() || shelf.busy {4} else {2}
         } else if shelf.work.is_some() || shelf.busy {3} else {1}
     }
 }

@@ -56,7 +56,7 @@ def save(path,raw,lists,look=None,custom=''):
 class Screen:
     def __init__(self,path=CONFIG,trace=False):
         args=command(True)+['--cards'];data=None;self.card=None
-        self.look={};self.file=None;self.painted=0;self.picture=None;fds=()
+        self.look={};self.file=None;self.painted=0;self.picture=None;self.whole=False;fds=()
         self.custom='';self.size=(W,H)
         # What the window wants next: None for nothing, and whether only the background moves.
         self.wake=0;self.only=False;self.hand=False;self.dirty=True
@@ -114,6 +114,8 @@ class Screen:
 
     def notify(self,code,x=0,y=0,button=0,scroll=0):
         if code not in (-1004,-1005,-1006,-1009,-1011):raise ValueError('notification')
+        # A new scale: the next picture is painted whole and waited for, as the first one is.
+        if code==-1011:self.whole=True
         self.deadline=time.monotonic()+1;self.dirty=True
         self.send(('%d %d %d %d %d\n'%(x,y,button,scroll,code)).encode())
 
@@ -138,14 +140,15 @@ class Screen:
     def tick(self):
         """Only the background has moved: no page is built and nothing but the picture changes."""
         self.deadline=time.monotonic()+1
-        self.send(b'0 0 0 0 -1012\n');self.painted=self.size_of(3);self.paced()
+        self.send(b'0 0 0 0 -1012\n');self.painted=self.size_of(4);self.paced()
 
     def look_file(self,data):
         self.deadline=time.monotonic()+1;self.dirty=True
         self.send(b'0 0 0 0 -1008\n'+struct.pack('<I',len(data))+data)
 
     def frame(self,x=0,y=0,held=0,scroll=0,key=0):
-        self.deadline=time.monotonic()+(1 if self.state else 6)
+        # Longer than the painter waits for a whole picture.
+        self.deadline=time.monotonic()+(1 if self.state and not self.whole else 6);self.whole=False
         self.send(('%d %d %d %d %d\n'%(x,y,held,scroll,key)).encode())
         n=self.size_of(0xffffffff)
         if n==0xfffffffe:
@@ -159,7 +162,7 @@ class Screen:
         if n==0xfffffffd:
             name=self.read(self.size_of(4096)).decode();self.file=(name,self.read(self.size_of(65536)));n=self.size_of(30000)
         if n>30000:raise ValueError('frame size')
-        dirty=self.size_of(1);t,l=struct.unpack('ff',self.read(8));self.painted=self.size_of(3);self.paced()
+        dirty=self.size_of(1);t,l=struct.unpack('ff',self.read(8));self.painted=self.size_of(4);self.paced()
         if not n or not all(map(math.isfinite,(t,l))):raise ValueError('frame')
         raw=self.read(432);self.preview=bool(raw[0]);self.capturing=bool(raw[1]);self.action=raw[84]
         self.practice=bool(raw[85]);self.predictions=raw[86]

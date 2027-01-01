@@ -153,7 +153,7 @@ class AxelWindow(Gtk.Window):
         self.painting=False;self.pending_frame=None
         fg=self.get_style_context().get_color(Gtk.StateFlags.NORMAL)
         os.environ['AXEL_UI_THEME']='light' if fg.red+fg.green+fg.blue<1.5 else 'dark'
-        self.screen=Screen(path);self.renderer=None if self.screen.picture else renderer();self.photo=False;self.fresh=False
+        self.screen=Screen(path);self.renderer=None if self.screen.picture else renderer();self.photo=False;self.fresh=False;self.undrawn=False
         self.screen.paste=self.clipboard_text
         self.picture_path=path.with_name('background.bgra')
         if self.picture_path.is_file() and 8<self.picture_path.stat().st_size<=8+2048*2048*4:
@@ -702,6 +702,9 @@ class AxelWindow(Gtk.Window):
             self.flush()
             self.sync_scale()
             if present and not (held or scroll or key or self.held) and self.background_only(x,y):
+                # Wayland tells nothing of a minimised window, but it does not ask it to draw
+                # either: a background nobody sees is not painted.
+                if self.undrawn:return
                 self.screen.tick();self.shows_picture(present);return
             frame=self.screen.frame(int(x),int(y),int(held),int(scroll),int(key))
             self.sent_at=(x,y);self.last_full=time.monotonic()
@@ -743,9 +746,9 @@ class AxelWindow(Gtk.Window):
                     and (x,y)==self.sent_at and time.monotonic()>=self.active and time.monotonic()-self.last_full<1)
 
     def shows_picture(self,present):
-        self.fresh|=self.screen.painted==2
+        self.fresh|=self.screen.painted in (2,4)
         # A newer picture is still being painted: come back for it soon.
-        if self.screen.painted==3:self.schedule(30)
+        if self.screen.painted in (3,4):self.schedule(30)
         if not present or not self.fresh:return
         # A copy: the window may draw the next picture while GTK shows this one.
         self.fresh=False
@@ -753,7 +756,7 @@ class AxelWindow(Gtk.Window):
         data=bytearray(memoryview(self.screen.picture)[:w*h*4])
         self.backing_from(data,w)
         self.surface=cairo.ImageSurface.create_for_data(data,cairo.FORMAT_RGB24,w,h,w*4)
-        self.area.queue_draw()
+        self.undrawn=True;self.area.queue_draw()
 
     def backing_from(self,data,width):
         # Around a window of another shape goes the tone of the picture's corner, light or dark.
@@ -779,7 +782,7 @@ class AxelWindow(Gtk.Window):
         try:
             self.surface=job.result()
             self.backing_from(self.surface.get_data(),self.surface.get_width())
-            self.area.queue_draw()
+            self.undrawn=True;self.area.queue_draw()
             if self.pending_frame is not None:self.submit_frame()
         except Exception as exc:self.fail(self.tr('Ошибка отрисовки: ','Drawing error: ')+type(exc).__name__)
         return False
@@ -824,7 +827,7 @@ class AxelWindow(Gtk.Window):
             if now-self.last_clock<(31000 if self.renderer else 15000):return True
             self.last_clock=now
             if not self.painting:self.refresh(self.x,self.y,self.held,0,0)
-            if self.animating():return True
+            if self.animating() or self.screen.painted in (3,4):return True
         self.clock_id=0;self.schedule(max(17,self.pace()))
         return False
 
@@ -839,6 +842,7 @@ class AxelWindow(Gtk.Window):
         return False
 
     def draw(self,area,ctx):
+        self.undrawn=False
         width,height=area.get_allocated_width(),area.get_allocated_height()
         ctx.set_source_rgb(*self.backing);ctx.paint()
         if self.surface:
@@ -995,7 +999,7 @@ class AxelWindow(Gtk.Window):
 
     def fail(self,text):
         if self.dead:return
-        self.dead=True;self.error=text
+        self.dead=True;self.error=text;self.was_shown=self.get_visible()
         GLib.idle_add(self.finish)
 
     def close(self,*unused):
@@ -1047,6 +1051,10 @@ def main():
         if app:app.connect('activate',win.restore)
         for sig in (signal.SIGTERM,signal.SIGINT):GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,sig,win.quit)
         Gtk.main();error=getattr(win,'error',None)
+        # A part that died while running: once in ten minutes the program starts again by itself.
+        if error and time.time()-float(os.environ.get('AXEL_KEYS_CRASHED',0))>600:
+            os.environ['AXEL_KEYS_CRASHED']=str(time.time())
+            win.again=[] if win.was_shown else ['--hidden'];error=None
     except Exception as exc:
         en=saved_language()=='en'
         why=diagnose()

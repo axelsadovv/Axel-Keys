@@ -772,10 +772,15 @@ impl Input {
             // as a cell of a table does when its editing begins.
             if self.moved.is_some_and(|m| n >= m) {
                 self.moved = None;
+                let end = self.t.end();
                 if !before.as_ref().is_some_and(|b| self.t.shown_in(&b.0)) {
                     self.lose(false);
                     self.ask();
                     return;
+                }
+                // The text before the word stayed in the other field: learning starts anew.
+                if self.t.end() < end {
+                    self.learned = 0;
                 }
             }
             let (text, whole) = before.map_or((None, false), |b| (Some(b.0), b.1));
