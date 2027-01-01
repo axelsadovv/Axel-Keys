@@ -241,20 +241,33 @@ pub fn refresh(moved: bool) {
         }
     }
     GAME.store(if class == Class::Game { w.0 as isize } else { 0 }, SeqCst);
-    // Before the gate opens, so that no key of a game is taken for ordinary text.
-    if m.chat && here {
-        s.gate.game.store(true, SeqCst);
-    }
-    let was = s.gate.app.swap(on, SeqCst);
-    s.gate.game.store(m.chat && here, SeqCst);
-    s.gate.mute.store(!sounds, SeqCst);
     let hook = on || sounds || layout && here;
-    if s.gate.hook.swap(hook, SeqCst) != hook {
+    let (hook_changed, lose) = switch_gate(&s.gate, on, m.chat && here, !sounds, hook, moved);
+    if hook_changed {
         // In games and other closed programs the hook is removed altogether: no delay, no trace.
         input::post(if hook { input::MSG_HOOK } else { input::MSG_UNHOOK });
-    } else if on != was || hook && moved {
+    } else if lose {
         input::post_with(input::MSG_LOSE, input::NEW_WINDOW, 0);
     }
+}
+
+/// Close the gate before flipping `app` on a window switch so pending keys cannot inherit the
+/// previous window's verdict while `MSG_LOSE(NEW_WINDOW)` is still queued.
+fn switch_gate(gate: &crate::shared::Gate, on: bool, chat: bool, mute: bool, hook: bool, moved: bool) -> (bool, bool) {
+    // Before the gate opens, so that no key of a game is taken for ordinary text.
+    if chat {
+        gate.game.store(true, SeqCst);
+    }
+    let was = gate.app.load(SeqCst);
+    if moved || on != was {
+        gate.address.store(false, SeqCst);
+        gate.ask(true);
+    }
+    let was = gate.app.swap(on, SeqCst);
+    gate.game.store(chat, SeqCst);
+    gate.mute.store(mute, SeqCst);
+    let hook_changed = gate.hook.swap(hook, SeqCst) != hook;
+    (hook_changed, on != was || hook && moved)
 }
 
 /// Programs seen, newest first, for the list in settings; kept between starts.
@@ -933,5 +946,32 @@ mod tests {
     #[test]
     fn our_own_rights_can_be_read() {
         assert!(elevated(unsafe { GetCurrentProcess() }).is_some());
+    }
+
+    #[test]
+    fn switching_windows_closes_the_gate_before_msg_lose() {
+        let gate = crate::shared::Gate::default();
+        gate.hook.store(true, SeqCst);
+        gate.app.store(true, SeqCst);
+        let n = gate.ask(true);
+        assert!(gate.answer(n, true, true));
+        assert!(gate.open() && gate.certain() && gate.address.load(SeqCst));
+
+        // Timer refresh on the same window leaves the verdict untouched.
+        assert_eq!(switch_gate(&gate, true, false, false, true, false), (false, false));
+        assert!(gate.open() && gate.certain() && gate.address.load(SeqCst));
+
+        // Switching to another normal window invalidates the old verdict immediately.
+        assert_eq!(switch_gate(&gate, true, false, false, true, true), (false, true));
+        assert!(!gate.open() && !gate.certain() && !gate.address.load(SeqCst));
+        assert!(!gate.answer(n, true, false));
+
+        // Coming back from a probed terminal (app=false, hook=true) must not inherit its verdict.
+        let gate = crate::shared::Gate::default();
+        gate.hook.store(true, SeqCst);
+        let n = gate.ask(true);
+        assert!(gate.answer(n, true, false));
+        assert_eq!(switch_gate(&gate, true, false, false, true, false), (false, true));
+        assert!(!gate.open() && !gate.certain() && !gate.answer(n, true, false));
     }
 }
