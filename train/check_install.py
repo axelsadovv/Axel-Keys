@@ -64,7 +64,7 @@ def old_files(version, folder, env):
         subprocess.run([source, "--install", "--no-autostart"], env=env, check=True, timeout=90)
         assert len(list(folder.glob("model-*.axk"))) == 1
         return
-    if version in ("1.6.0", "1.7.0", "1.7.1", "1.7.2", "1.8.0", "1.9.0", "1.9.1", "1.9.2", "1.9.3", "1.9.4", "1.9.5"):
+    if version in ("1.6.0", "1.7.0", "1.7.1", "1.7.2", "1.8.0", "1.9.0", "1.9.1", "1.9.2", "1.9.3", "1.9.4", "1.9.5", "1.9.6"):
         # Our own setup: into a LOCALAPPDATA of its own it leaves registry and shortcuts alone.
         subprocess.run([source, "--install", "--no-autostart"], env=env, check=True, timeout=90)
         assert digest(folder / MODEL) == MODEL_HASH
