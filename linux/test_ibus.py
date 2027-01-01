@@ -362,7 +362,8 @@ def exercise(root, advanced):
             finished = True
         except Exception:
             exception(*sys.exc_info())
-        w.close()
+        # The cross only hides the window while input is on.
+        w.quit()
         return False
 
     GLib.timeout_add(350, advance)
