@@ -179,9 +179,9 @@ pub fn power(ui: &mut Ui, k: &mut Card, set: &mut Settings) {
     let about = if crate::window::lightened() {
         tr("Сейчас фон рисуется проще: компьютер не успевает", "The background is drawn simpler now: this computer cannot keep up")
     } else {
-        tr("Если компьютер не успевает, фон рисуется проще, но остаётся", "If the computer cannot keep up, the background is drawn simpler but stays")
+        tr("Если компьютер не успевает, фон рисуется проще, но не пропадает", "If the computer cannot keep up, the background is drawn simpler but stays")
     };
-    k.toggle(ui, tr("Сама облегчать графику", "Lighten graphics by itself"), about, &mut set.auto_light);
+    k.toggle(ui, tr("Упрощать фон при тормозах", "Simplify the background when slow"), about, &mut set.auto_light);
 }
 
 /// Degrees clockwise from above, in words.

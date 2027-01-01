@@ -101,7 +101,7 @@ pub const ALL: &[Entry] = &[
     entry(Dsn, "back", ("Затемнение картинки", "Dimming of the picture"), ("Затемнение", "Dimming"), PICTURE, "темнее фон, картинка слишком яркая, dim, darken"),
     entry(Dsn, "back", ("Размытие картинки", "Blur of the picture"), ("Размытие", "Blur"), PICTURE, "размыть фон, blur"),
     row(Dsn, "power", ("Графика", "Graphics"), "стекло, liquid glass, тормозит окно, лагает, слабая видеокарта, качество графики, graphics, gpu, video card, lag"),
-    entry(Dsn, "power", ("Облегчать графику самой", "Lighten graphics by itself"), ("Сама облегчать графику", "Lighten graphics by itself"), ("Графика", "Graphics"), "слабый компьютер, тормозит окно, лагает, без видеокарты, стекло, liquid glass, weak computer, lag, light graphics"),
+    entry(Dsn, "power", ("Упрощать фон, если тормозит", "Simplify the background when slow"), ("Упрощать фон при тормозах", "Simplify the background when slow"), ("Графика", "Graphics"), "слабый компьютер, тормозит окно, лагает, без видеокарты, стекло, liquid glass, weak computer, lag, light graphics"),
     // Programs.
     entry(Prg, "", ("Игры", "Games"), ("Игры и пароли", "Games and passwords"), NONE, "в игре, чат игры, майнкрафт, minecraft, дота, кс, cs2, звук в игре, выключить в играх, не работает в игре, games, chat, sound in games"),
     entry(Prg, "", ("Подсказки и эффекты поверх игр", "Suggestions and effects over games"), ("Подсказки и эффекты поверх игр", "Suggestions and effects over games"), ("Программы", "Programs"), "анимация в игре, фпс, fps, просадка фпс, оверлей, поверх игры, overlay"),

@@ -106,7 +106,7 @@ pub const ALL: &[Entry] = &[
     entry(Dsn, "back", ("Затемнение картинки", "Dimming of the picture"), ("Затемнение", "Dimming"), PICTURE, "темнее фон, картинка слишком яркая, dim, darken"),
     entry(Dsn, "back", ("Размытие картинки", "Blur of the picture"), ("Размытие", "Blur"), PICTURE, "размыть фон, blur"),
     row(Dsn, "power", ("Графика", "Graphics"), "стекло, liquid glass, тормозит окно, лагает, слабая видеокарта, качество графики, graphics, gpu, video card, lag"),
-    entry(Dsn, "power", ("Облегчать графику самой", "Lighten graphics by itself"), ("Сама облегчать графику", "Lighten graphics by itself"), ("Графика", "Graphics"), "слабый компьютер, тормозит окно, лагает, без видеокарты, стекло, liquid glass, weak computer, lag, light graphics"),
+    entry(Dsn, "power", ("Упрощать фон, если тормозит", "Simplify the background when slow"), ("Упрощать фон при тормозах", "Simplify the background when slow"), ("Графика", "Graphics"), "слабый компьютер, тормозит окно, лагает, без видеокарты, стекло, liquid glass, weak computer, lag, light graphics"),
     // The correction effect.
     entry(Dsn, "look", ("Анимация исправления", "Correction effect"), EFFECT, NONE, "эффект, убрать анимацию, выключить анимацию, сияние, росчерк, акварель, эхо, мигает, мигание, отвлекает, animation, effect, flash, aurora"),
     look(("Цвет анимации", "Colour of the effect"), ("Цвет", "Colour"), "цвет эффекта, цвет сияния, цвет подсветки слова, effect color"),

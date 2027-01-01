@@ -182,7 +182,11 @@ pub fn run(rx: &Receiver<Job>) {
                     counted = now;
                 }
             }
-            Some(Job::Save) => store::save_settings(&read(&s.settings)),
+            Some(Job::Save) => {
+                // Written from a copy: a slow disk must not hold up the window and the keyboard.
+                let copy = read(&s.settings).clone();
+                store::save_settings(&copy);
+            }
             Some(Job::TuneNow) => {
                 if active.is_none() && read(&s.settings).training_allowed() {
                     active = begin(&pending, false);

@@ -502,7 +502,8 @@ unsafe extern "system" fn main_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             WM_HOTKEY => toggle(),
             WM_TIMER if w.0 == RELEASE => {
                 let _ = KillTimer(Some(h), RELEASE);
-                if read(&shared().settings).paused {
+                // Not under an open window: its next frames would read everything back from disk.
+                if read(&shared().settings).paused && !window::is_open() {
                     release_memory();
                 }
             }
