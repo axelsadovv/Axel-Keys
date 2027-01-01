@@ -18,6 +18,20 @@ pub fn latest() -> &'static str {
 /// The newest first.
 const ALL: &[Version] = &[
     Version {
+        number: "1.9.7",
+        added: &[],
+        fixed: &[
+            ("Не задваивает первую букву слова («пПривет»), если начало прошло мимо программы", "No doubled first letter («пПривет») when the start of a word went by unseen"),
+            ("Реже пропускает первое слово, когда поле ввода меняется прямо во время набора", "Skips the first word less often when the field changes while you type"),
+            ("Оторванная пробелом буква возвращается в слово: «п ривет» → «привет»", "A letter torn off by a space goes back to its word: «п ривет» → «привет»"),
+            ("Зависшая чужая программа больше не мешает исправлять в остальных", "A hung program no longer stops corrections in the others"),
+            ("Тренировка печати и фоновое обучение не могут намертво заблокировать друг друга", "Typing practice and background learning can no longer lock each other up"),
+            ("После смены окна ничего не исправляется и не запоминается, пока новое поле не проверено", "After a window switch nothing is corrected or learned until the new field is checked"),
+            ("Окно не ждёт записи настроек на диск; после проверки обновлений в фоне память возвращается Windows", "The window does not wait for settings to be written; memory goes back to Windows after a background update check"),
+            ("Переключатель «Сама облегчать графику» назван понятнее: «Упрощать фон при тормозах»", "A clearer name for a switch: «Simplify the background when slow»"),
+        ],
+    },
+    Version {
         number: "1.9.6",
         added: &[
             ("Красная точка на кнопке «Что нового?» после обновления: горит, пока вы не откроете список", "A red dot on the “What's new?” button after an update: it stays until you open the list"),

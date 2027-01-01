@@ -18,6 +18,15 @@ pub fn latest() -> &'static str {
 /// The newest first.
 const ALL: &[Version] = &[
     Version {
+        number: "1.9.7",
+        added: &[],
+        fixed: &[
+            ("Переключение раскладки больше не выключает ввод само по себе", "Changing the layout no longer turns input off by itself"),
+            ("Оторванная пробелом буква возвращается в слово: «п ривет» → «привет»", "A letter torn off by a space goes back to its word: «п ривет» → «привет»"),
+            ("Переключатель «Сама облегчать графику» назван понятнее: «Упрощать фон при тормозах»", "A clearer name for a switch: «Simplify the background when slow»"),
+        ],
+    },
+    Version {
         number: "1.9.6",
         added: &[
             ("Красная точка на кнопке «Что нового?» после обновления: горит, пока вы не откроете список", "A red dot on the “What's new?” button after an update: it stays until you open the list"),

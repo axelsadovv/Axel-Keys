@@ -103,7 +103,7 @@ fn text(kind: Notice) -> (String, &'static str) {
     match kind {
         Notice::Installed => (
             format!("{} {VERSION}", tr("Axel Keys обновилась до", "Axel Keys updated to")),
-            tr("Исправлен сбой на «все равно».", "A «все равно» bug is fixed."),
+            tr("Меньше сбоев в начале слова и с зависшими программами.", "Fewer glitches at word starts and with hung programs."),
         ),
         Notice::Stuck => (
             "Axel Keys".into(),

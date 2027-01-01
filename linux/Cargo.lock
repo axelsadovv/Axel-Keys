@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "axel-linux"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "bytemuck",
  "engine",
@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "axel-ui"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "bytemuck",
  "engine",
@@ -45,7 +45,7 @@ dependencies = [
 
 [[package]]
 name = "engine"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "bytemuck",
  "fst",

@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["gui"]
 [workspace.package]
-version = "1.9.6"
+version = "1.9.7"
 edition = "2024"
 [package]
 name = "axel-linux"

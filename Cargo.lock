@@ -37,7 +37,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "axelkeys"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "bytemuck",
  "embed-resource",
@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "axelkeys-setup"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "bytemuck",
  "embed-resource",
@@ -276,7 +276,7 @@ checksum = "edd0f118536f44f5ccd48bcb8b111bdc3de888b58c74639dfb034a357d0f206d"
 
 [[package]]
 name = "engine"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "bytemuck",
  "fst",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "prep"
-version = "1.9.6"
+version = "1.9.7"
 dependencies = [
  "engine",
  "flate2",
