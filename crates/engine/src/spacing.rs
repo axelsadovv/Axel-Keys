@@ -112,7 +112,9 @@ impl Engine {
 
         // Ordinary pairs of valid words never get joined, even if their concatenation is a word.
         let decision = if !a_valid || !b_valid {
-            if a_n + b_n > 22 || a_n.min(b_n) < 2 {
+            // One letter torn off a word, `п ривет`: only a letter that is no word of its own.
+            let torn = lang == Lang::Ru && a_n == 1 && b_n >= 3 && !b_valid && !"абвжикосуя".contains(&a);
+            if a_n + b_n > 22 || a_n.min(b_n) < 2 && !torn {
                 return None;
             }
             let joined = format!("{a}{b}");
