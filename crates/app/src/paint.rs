@@ -788,9 +788,10 @@ impl Below {
 
 impl Paint {
     pub fn new(w: usize, h: usize, scale: f32) -> Paint {
-        // Typing goes first: never all of the processor. Past six threads the picture gains little.
+        // Typing goes first: never all of the processor. More than four threads paint slower on
+        // Linux; half and one more is much faster than half where there are four or six.
         let all = std::thread::available_parallelism().map_or(2, |n| n.get());
-        let threads = (all / 2 + 1).min(all.saturating_sub(1)).clamp(1, 6);
+        let threads = (all / 2 + 1).min(all.saturating_sub(1)).clamp(1, 4);
         Paint { pool: std::sync::Arc::new(Pool::new(threads)), ..Paint::sized(w, h, scale) }
     }
     fn sized(w: usize, h: usize, scale: f32) -> Paint {
