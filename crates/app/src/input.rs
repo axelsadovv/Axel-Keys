@@ -166,6 +166,8 @@ struct Input {
     caps_at: (u32, isize),
     /// What the combination has changed last: from what, into what. Pressed again, it goes back.
     caps_was: Option<(String, String)>,
+    /// When a letter last went by unread, and in which window.
+    passed: Option<(Instant, isize)>,
 }
 
 thread_local! {
@@ -249,7 +251,7 @@ pub fn run() {
                         if !alive {
                             // Keys went by unseen, so the text we remember is not what is there.
                             with(|i| {
-                                i.lose(true);
+                                i.lose(false);
                                 i.ask();
                             });
                         }
@@ -281,7 +283,8 @@ pub fn run() {
                                 renewed = Instant::now();
                                 with(|i| {
                                     i.physical = Pressed::default();
-                                    i.lose(true);
+                                    // The word being typed went by unseen in part.
+                                    i.lose(false);
                                     i.ask();
                                 });
                             }
@@ -315,6 +318,8 @@ pub fn run() {
                     }
                     if typing && inside && m.wParam.0 != NEW_WINDOW {
                         i.asked = false;
+                        // The new field is asked what it shows: see `hear`.
+                        i.t.ask_again();
                         i.moved = i.ask();
                     } else {
                         if m.wParam.0 == NEW_WINDOW {
@@ -326,7 +331,10 @@ pub fn run() {
                             shared().overlay.send(Show::Gone);
                         }
                         let tabbed = i.tabbed.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-                        i.lose(begins_word(inside, m.wParam.0 == NEW_WINDOW, typing));
+                        // Letters typed here before we began to read belong to the next word.
+                        let passed = m.wParam.0 == NEW_WINDOW
+                            && i.passed.take().is_some_and(|(t, w)| t.elapsed() < Duration::from_secs(2) && w == focus().0.0 as isize);
+                        i.lose(begins_word(inside, m.wParam.0 == NEW_WINDOW, typing) && !passed);
                         if tabbed && m.wParam.0 != NEW_WINDOW {
                             i.t.assume_start();
                         }
@@ -340,9 +348,9 @@ pub fn run() {
                     }
                     if shared().gate.is_secret() {
                         i.discard_private();
-                    } else if i.moved == Some(n) && m.lParam.0 == 0 {
-                        i.lose(false);
-                        i.ask();
+                    } else if i.moved.is_some_and(|m| n >= m) && m.lParam.0 != 0 {
+                        // The address bar finishing the word itself: the letters are still ours.
+                        i.moved = None;
                     }
                 }),
                 // The key that was waited for is still on its way to the program: it goes first.
@@ -373,13 +381,18 @@ pub fn run() {
                 _ => {}
             }));
             if handled.is_err() {
-                with(|i| i.lose(true));
+                with(|i| i.lose(false));
             }
         }
         if let Some(h) = hook {
             let _ = UnhookWindowsHookEx(h);
         }
     }
+}
+
+/// A key that writes a character: a letter, a digit or a sign.
+fn types(vk: u32) -> bool {
+    matches!(vk, 0x30..=0x5A | 0xBA..=0xC0 | 0xDB..=0xDF | 0xE2)
 }
 
 /// `MSG_LOSE` with this: another window came to the front.
@@ -496,6 +509,10 @@ fn handle(k: Key) -> bool {
                 if (crate::window::FOCUSED.load(Relaxed) || gate.checked()) && !injected {
                     i.sound(k.vk);
                 }
+                if !injected && types(k.vk) && !is_down(VK_CONTROL) && !is_down(VK_MENU) && !is_down(VK_LWIN) {
+                    // Only that a letter went by here and when: which one is not read.
+                    i.passed = Some((Instant::now(), focus().0.0 as isize));
+                }
                 if gate.waiting().is_none() {
                     i.check_field();
                 }
@@ -521,7 +538,7 @@ fn handle(k: Key) -> bool {
     };
     // A mistake of ours costs one correction, never the whole program.
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(key)).unwrap_or_else(|_| {
-        with(|i| i.lose(true));
+        with(|i| i.lose(false));
         false
     })
 }
@@ -738,7 +755,7 @@ impl Input {
             review: None,
             t: Tracker::new(), last_check: None, asked: false, auto_space: false, swallowed: false, shift_at: None, tap_at: None,
             held: vec![], clean: true, learned: 0, last_key: None, click: false, pointer: POINT { x: 0, y: 0 }, watch: 0, all: false, selected: false, moved: None, since: u32::MAX, kept: vec![], down: Pressed::default(), physical: Pressed::default(), chat: false, tabbed: None, catch_up: false,
-            tap: Tap { down: false, since: None }, caps_asked: 0, caps_at: (0, 0), caps_was: None,
+            tap: Tap { down: false, since: None }, caps_asked: 0, caps_at: (0, 0), caps_was: None, passed: None,
         }
     }
 
@@ -749,6 +766,16 @@ impl Input {
         if let Some((n, before)) = reply
             && gate.current(n) && gate.open()
         {
+            // The focus jumped in the middle of a word. It stays only if the new field shows it,
+            // as a cell of a table does when its editing begins.
+            if self.moved.is_some_and(|m| n >= m) {
+                self.moved = None;
+                if !before.as_ref().is_some_and(|b| self.t.shown_in(&b.0)) {
+                    self.lose(false);
+                    self.ask();
+                    return;
+                }
+            }
             let (text, whole) = before.map_or((None, false), |b| (Some(b.0), b.1));
             let knew = self.t.from_start();
             self.t.stands_before(text.as_deref(), whole);
@@ -1380,7 +1407,8 @@ impl Input {
             return false;
         }
         self.hear_in_time();
-        if !s.gate.open() || !self.t.ready() || self.command() {
+        // A word whose field has just changed waits until the new one shows it.
+        if !s.gate.open() || !self.t.ready() || self.moved.is_some() || self.command() {
             if cfg!(debug_assertions) {
                 eprintln!("skipped: open {} ready {}", s.gate.open(), self.t.ready());
             }

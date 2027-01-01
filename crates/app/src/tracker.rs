@@ -211,6 +211,22 @@ impl Tracker {
         }
     }
 
+    /// Ask the field about the text anew, as after the focus has moved in mid-word.
+    pub fn ask_again(&mut self) {
+        self.asked = true;
+    }
+
+    /// `field`, the text before the cursor, ends with the word being typed, or with its beginning
+    /// when the answer is older than the last letters.
+    pub fn shown_in(&self, field: &str) -> bool {
+        let word = self.split().0.len();
+        self.text
+            .char_indices()
+            .map(|(i, c)| i + c.len_utf8())
+            .any(|end| end > word && field.ends_with(&self.text[..end]))
+            || self.split().1.is_empty() && !self.text.is_empty() && field.ends_with(&self.text)
+    }
+
     /// The field says what stands before the cursor (its last characters; `whole` when that is all
     /// there is), or nothing when it cannot tell. The answer may be older than the last letters.
     pub fn stands_before(&mut self, field: Option<&str>, whole: bool) {
@@ -728,6 +744,17 @@ pub fn diff(was: &str, now: &str) -> Edit {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_word_stays_only_in_a_field_that_shows_it() {
+        let mut t = super::Tracker::new();
+        t.lose(true);
+        "ghb".chars().for_each(|c| t.push(c));
+        // The editing box of a table cell, maybe answering before the last letters.
+        assert!(t.shown_in("ghb") && t.shown_in("g"));
+        // The next box of a code field, or another field altogether.
+        assert!(!t.shown_in("") && !t.shown_in("12"));
+    }
+
     use super::*;
 
     fn typed(s: &str) -> Tracker {

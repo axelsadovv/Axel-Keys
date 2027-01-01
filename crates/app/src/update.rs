@@ -436,6 +436,10 @@ pub fn run() {
         }
         lock(&CONTROL).finish(result);
         window::updates_changed();
+        // The network libraries stay loaded; with no window the rest goes back to Windows at once.
+        if !window::is_open() {
+            crate::release_memory();
+        }
     }
 }
 
