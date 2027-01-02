@@ -213,7 +213,7 @@ unsafe fn run(settings: store::Settings, open: bool, updates: bool) {
         }
         model::hot(data);
         engine.set_lists(&settings.lists);
-        if settings.keys_set as usize == keysound::SETS {
+        if ownsound::needed(settings.keys_on, settings.paused, settings.keys_set) {
             ownsound::load(settings.keys_raw);
         }
         engine.base = engine::personal::Tuned::from_bytes(LAYER, engine.lm.d);
@@ -321,6 +321,7 @@ pub fn switched() {
     let main = HWND(main as *mut _);
     let paused = read(&s.settings).paused;
     if paused {
+        ownsound::clear();
         // At once, whatever window is in front.
         s.gate.app.store(false, SeqCst);
         if s.gate.hook.swap(false, SeqCst) {
@@ -334,6 +335,13 @@ pub fn switched() {
     probe::refresh(false);
     hotkey::apply();
     if !paused {
+        let load_raw = {
+            let set = read(&s.settings);
+            ownsound::needed(set.keys_on, false, set.keys_set).then_some(set.keys_raw)
+        };
+        if let Some(raw) = load_raw {
+            ownsound::load(raw);
+        }
         model::warm_again();
     }
     s.overlay.send(Show::Switched(!paused));

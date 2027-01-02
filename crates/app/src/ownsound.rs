@@ -41,6 +41,27 @@ fn raw_file() -> std::path::PathBuf {
     crate::store::dir().join("keys-raw.bin")
 }
 
+/// Whether the person's own sound should stay in memory for typing right now.
+pub fn needed(keys_on: bool, paused: bool, keys_set: u8) -> bool {
+    keys_on && !paused && keys_set as usize == crate::keysound::SETS
+}
+
+/// Drop the loaded own sound buffers so idle/disabled states do not hold up to 32 MB in RAM.
+/// Any voice currently playing keeps its own `Arc<[u8]>` clone until it finishes.
+pub fn clear() {
+    clear_buffers(&OWN, &RAW);
+}
+
+fn clear_buffers(own: &RwLock<Vec<Arc<[u8]>>>, raw: &RwLock<Option<(Arc<[u8]>, u32)>>) {
+    if let Ok(mut own) = own.write() {
+        own.clear();
+        own.shrink_to_fit();
+    }
+    if let Ok(mut raw) = raw.write() {
+        *raw = None;
+    }
+}
+
 /// Read the set of an earlier day.
 pub fn load(raw: bool) {
     // Twenty seconds at the highest rate are 32 MB; nothing of ours is larger.
@@ -49,7 +70,7 @@ pub fn load(raw: bool) {
         put(v);
     }
     if let Ok(mut to) = RAW.write() {
-        *to = if raw { read(raw_file()).and_then(|b| unpack_raw(&b)) } else { None };
+        *to = if raw { read(raw_file()).and_then(unpack_raw) } else { None };
     }
 }
 
@@ -84,10 +105,14 @@ fn pack_raw(x: &[[f32; 2]], rate: u32) -> Vec<u8> {
     out.extend(x.iter().flatten().flat_map(sample));
     out
 }
-fn unpack_raw(b: &[u8]) -> Option<(Arc<[u8]>, u32)> {
+fn unpack_raw(mut b: Vec<u8>) -> Option<(Arc<[u8]>, u32)> {
     let (rate, x) = b.split_first_chunk::<4>()?;
     let rate = u32::from_le_bytes(*rate);
-    (RATES.contains(&rate) && !x.is_empty() && x.len() % 4 == 0).then(|| (x.into(), rate))
+    if !RATES.contains(&rate) || x.is_empty() || x.len() % 4 != 0 {
+        return None;
+    }
+    b.drain(..4);
+    Some((Arc::from(b), rate))
 }
 
 /// 0 nothing to tell, 1 working, 2 done, 3 could not read it.
@@ -115,16 +140,23 @@ pub fn choose(raw: bool) {
             return STATE.store(3, SeqCst);
         }
         let _ = std::fs::create_dir_all(crate::store::dir());
-        let _ = std::fs::write(file(), pack(&presses));
-        if std::fs::write(raw_file(), pack_raw(&x, rate)).is_err() {
+        if std::fs::write(file(), pack(&presses)).is_err() {
+            return STATE.store(3, SeqCst);
+        }
+        let raw_bytes = pack_raw(&x, rate);
+        drop(x);
+        let raw_ok = std::fs::write(raw_file(), &raw_bytes).is_ok();
+        if !raw_ok {
             // Half a file, or that of another sound, is worse than none.
             let _ = std::fs::remove_file(raw_file());
         }
-        load(raw);
         put(presses);
+        if let Ok(mut to) = RAW.write() {
+            *to = if raw && raw_ok { unpack_raw(raw_bytes) } else { None };
+        }
         if let Ok(mut n) = NAME.lock() {
             let name = Path::new(&path).file_stem().map(|n| n.to_string_lossy().chars().take(40).collect());
-            *n = (name.unwrap_or_default(), raw && has_whole());
+            *n = (name.unwrap_or_default(), raw && raw_ok);
         }
         STATE.store(2, SeqCst);
     });
@@ -316,10 +348,25 @@ mod tests {
     #[test]
     fn the_whole_recording_stays_as_it_is() {
         let x = [[0.5, -0.25], [1.0, -1.0], [0.0, 0.125]];
-        let (data, rate) = unpack_raw(&pack_raw(&x, 48_000)).unwrap();
+        let (data, rate) = unpack_raw(pack_raw(&x, 48_000)).unwrap();
         let v: Vec<i16> = data.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
         assert_eq!((rate, v), (48_000, vec![16384, -8192, 32767, -32768, 0, 4096]));
-        assert!(unpack_raw(&[]).is_none() && unpack_raw(&[1, 0, 0, 0, 1, 1, 1, 1]).is_none() && unpack_raw(&48_000u32.to_le_bytes()).is_none());
+        assert!(unpack_raw(vec![]).is_none() && unpack_raw(vec![1, 0, 0, 0, 1, 1, 1, 1]).is_none() && unpack_raw(48_000u32.to_le_bytes().to_vec()).is_none());
+    }
+
+    #[test]
+    fn loaded_only_when_needed_and_clear_releases_buffers() {
+        let own = crate::keysound::SETS as u8;
+        assert!(needed(true, false, own));
+        assert!(!needed(false, false, own));
+        assert!(!needed(true, true, own));
+        assert!(!needed(true, false, 0));
+
+        let own = RwLock::new(vec![Arc::<[u8]>::from(vec![1, 2, 3, 4])]);
+        let raw = RwLock::new(unpack_raw(pack_raw(&[[0.5, -0.5]], 48_000)));
+        assert!(!own.read().unwrap().is_empty() && raw.read().unwrap().is_some());
+        clear_buffers(&own, &raw);
+        assert!(own.read().unwrap().is_empty() && raw.read().unwrap().is_none());
     }
 
     #[test]
