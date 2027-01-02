@@ -1220,6 +1220,11 @@ fn sounds(ui: &mut Ui, c: &mut Col, set: &mut Settings) {
         k.row(ui, tr("Звука сейчас нет", "No sound just now"), why, 0.0);
     }
     let mut hear = set.keys_on && !was.0;
+    if !set.keys_on && was.0 {
+        crate::ownsound::clear();
+    } else if hear && set.keys_set as usize == crate::keysound::SETS {
+        crate::ownsound::load(set.keys_raw);
+    }
     if set.sound && !was.1 {
         crate::sound::play();
     }
@@ -1244,6 +1249,7 @@ fn sounds(ui: &mut Ui, c: &mut Col, set: &mut Settings) {
         let (held, click) = ui.press(key, r);
         if click {
             set.keys_set = i as u8;
+            crate::ownsound::clear();
             hear = true;
         }
         let k = ui.spring(key, if on { 1.0 } else { 0.0 }, SOFT).clamp(0.0, 1.0);
