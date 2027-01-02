@@ -17,7 +17,7 @@ enum Matrix {
 
 impl Matrix {
     /// Several inputs at once, one after another in `input`.
-    fn apply(&self, input: &[f32], width: usize, output: &mut [f32]) {
+    fn apply(&self, input: &[f32], width: usize, output: &mut [f32], q: &mut Whole) {
         let many = input.len() / width;
         let rows = output.len() / many;
         match self {
@@ -27,7 +27,8 @@ impl Matrix {
                 }
             }
             Self::Small(w, step) => {
-                matmul_i8(w, &Whole::new(input, width), output);
+                q.fill(input, width);
+                matmul_i8(w, q, output);
                 for y in output.chunks_exact_mut(rows) {
                     y.iter_mut().zip(step.iter()).for_each(|(y, s)| *y *= s);
                 }
@@ -102,6 +103,31 @@ struct Block {
     down: Matrix,
 }
 
+/// Reusable working buffers for forward passes, sized up on demand.
+#[derive(Default)]
+struct Scratch {
+    x: Vec<f32>,
+    n: Vec<f32>,
+    a: Vec<f32>,
+    o: Vec<f32>,
+    qkv: Vec<f32>,
+    up: Vec<f32>,
+    w: Vec<f32>,
+    q: Whole,
+}
+
+impl Scratch {
+    fn prepare(&mut self, many: usize, d: usize, ff: usize, w_len: usize) {
+        self.x.resize(many * d, 0.0);
+        self.n.resize(many * d, 0.0);
+        self.a.resize(many * d, 0.0);
+        self.o.resize(many * d, 0.0);
+        self.qkv.resize(many * 3 * d, 0.0);
+        self.up.resize(many * ff, 0.0);
+        self.w.resize(w_len, 0.0);
+    }
+}
+
 /// Cached keys and values for the words read so far.
 pub struct LmState {
     origin: usize,
@@ -109,6 +135,7 @@ pub struct LmState {
     k: Vec<Vec<f32>>,
     v: Vec<Vec<f32>>,
     hidden: Vec<f32>,
+    scratch: Scratch,
 }
 
 fn rms(x: &[f32], g: &[f32], out: &mut [f32]) {
@@ -175,6 +202,7 @@ impl Lm {
             k: vec![vec![0.0; self.ctx * self.d]; self.layers],
             v: vec![vec![0.0; self.ctx * self.d]; self.layers],
             hidden: vec![0.0; self.ctx * self.d],
+            scratch: Scratch::default(),
         }
     }
 
@@ -186,7 +214,11 @@ impl Lm {
                 *o = q as f32 * s;
             }
         } else {
-            for (o, q) in out.iter_mut().zip(self.emb.unpack(i - split..i - split + 1)) {
+            let off = (i - split) * self.d / 2;
+            let bytes = &self.emb.rare[off..off + self.d / 2];
+            for (o, q) in out.iter_mut().zip(
+                bytes.iter().flat_map(|b| [LEVELS[(b & 15) as usize], LEVELS[(b >> 4) as usize]]),
+            ) {
                 *o = q as f32 * s;
             }
         }
@@ -260,8 +292,8 @@ impl Lm {
 
     fn step(&self, st: &mut LmState, token: u32) {
         let t = st.tokens.len();
-        let h = self.after(st, t, &[token], true);
-        st.hidden[t * self.d..(t + 1) * self.d].copy_from_slice(&h);
+        self.after(st, t, &[token], true);
+        st.hidden[t * self.d..(t + 1) * self.d].copy_from_slice(&st.scratch.n);
         st.tokens.push(token);
     }
 
@@ -269,54 +301,53 @@ impl Lm {
     fn fill(&self, st: &mut LmState, t0: usize, tokens: &[u32]) {
         let (d, many) = (self.d, tokens.len());
         let hd = d / self.heads;
-        let mut x = vec![0.0; many * d];
+        let sc = &mut st.scratch;
+        sc.prepare(many, d, self.ff, t0 + many);
+        let (k_cache, v_cache) = (&mut st.k, &mut st.v);
         let s = (d as f32).sqrt();
-        for (j, (x, &token)) in x.chunks_exact_mut(d).zip(tokens).enumerate() {
+        for (j, (x, &token)) in sc.x.chunks_exact_mut(d).zip(tokens).enumerate() {
             self.vector(token, x);
             for (x, p) in x.iter_mut().zip(&self.pos[(t0 + j) * d..]) {
                 *x = *x * s + p;
             }
         }
-        let (mut n, mut a, mut o) = (vec![0.0; many * d], vec![0.0; many * d], vec![0.0; many * d]);
-        let (mut qkv, mut up) = (vec![0.0; many * 3 * d], vec![0.0; many * self.ff]);
-        let mut w = vec![0.0; t0 + many];
         let root = (hd as f32).sqrt().recip();
         let norm = |x: &[f32], g: &[f32], n: &mut [f32]| {
             x.chunks_exact(d).zip(n.chunks_exact_mut(d)).for_each(|(x, n)| rms(x, g, n))
         };
         for (l, b) in self.blocks.iter().enumerate() {
-            norm(&x, &b.n1, &mut n);
-            b.qkv.apply(&n, d, &mut qkv);
-            for (j, qkv) in qkv.chunks_exact(3 * d).enumerate() {
+            norm(&sc.x, &b.n1, &mut sc.n);
+            b.qkv.apply(&sc.n, d, &mut sc.qkv, &mut sc.q);
+            for (j, qkv) in sc.qkv.chunks_exact(3 * d).enumerate() {
                 let t = (t0 + j) * d;
-                st.k[l][t..t + d].copy_from_slice(&qkv[d..2 * d]);
-                st.v[l][t..t + d].copy_from_slice(&qkv[2 * d..]);
+                k_cache[l][t..t + d].copy_from_slice(&qkv[d..2 * d]);
+                v_cache[l][t..t + d].copy_from_slice(&qkv[2 * d..]);
             }
-            a.fill(0.0);
-            for (j, (qkv, a)) in qkv.chunks_exact(3 * d).zip(a.chunks_exact_mut(d)).enumerate() {
+            sc.a.fill(0.0);
+            for (j, (qkv, a)) in sc.qkv.chunks_exact(3 * d).zip(sc.a.chunks_exact_mut(d)).enumerate() {
                 let q = &qkv[..d];
                 for h in 0..self.heads {
                     let r = h * hd..(h + 1) * hd;
-                    let (k, v) = (&st.k[l], &st.v[l]);
+                    let (k, v) = (&k_cache[l], &v_cache[l]);
                     let word = |i: usize| (&k[i * d + r.start..i * d + r.end], &v[i * d + r.start..i * d + r.end]);
-                    attend(&q[r.clone()], &mut w[..t0 + j + 1], root, word, &mut a[r.clone()]);
+                    attend(&q[r.clone()], &mut sc.w[..t0 + j + 1], root, word, &mut a[r.clone()]);
                 }
             }
-            b.out.apply(&a, d, &mut o);
-            axpy(1.0, &o, &mut x);
-            norm(&x, &b.n2, &mut n);
-            b.up.apply(&n, d, &mut up);
-            for up in up.chunks_exact_mut(self.ff) {
+            b.out.apply(&sc.a, d, &mut sc.o, &mut sc.q);
+            axpy(1.0, &sc.o, &mut sc.x);
+            norm(&sc.x, &b.n2, &mut sc.n);
+            b.up.apply(&sc.n, d, &mut sc.up, &mut sc.q);
+            for up in sc.up.chunks_exact_mut(self.ff) {
                 for (u, b) in up.iter_mut().zip(b.up_bias.iter()) {
                     let r = (*u + b).max(0.0);
                     *u = r * r;
                 }
             }
-            b.down.apply(&up, self.ff, &mut o);
-            axpy(1.0, &o, &mut x);
+            b.down.apply(&sc.up, self.ff, &mut sc.o, &mut sc.q);
+            axpy(1.0, &sc.o, &mut sc.x);
         }
-        norm(&x, &self.norm, &mut n);
-        st.hidden[t0 * d..(t0 + many) * d].copy_from_slice(&n);
+        norm(&sc.x, &self.norm, &mut sc.n);
+        st.hidden[t0 * d..(t0 + many) * d].copy_from_slice(&sc.n);
         st.tokens.extend_from_slice(tokens);
     }
 
@@ -329,45 +360,46 @@ impl Lm {
         self.read(st, tokens);
         let t = tokens.len() - st.origin;
         if t < self.ctx {
-            return self.after(st, t, next, false);
+            self.after(st, t, next, false);
+            return st.scratch.n.clone();
         }
         // The window is full: it has to move, as it would for a word that is read in.
         let mut longer = tokens.to_vec();
         longer.push(next[0]);
         st.origin = usize::MAX;
         self.read(st, &longer);
-        self.after(st, longer.len() - 1 - st.origin, next, false)
+        self.after(st, longer.len() - 1 - st.origin, next, false);
+        st.scratch.n.clone()
     }
 
-    /// One word more at place `t`, for several words at once.
-    fn after(&self, st: &mut LmState, t: usize, tokens: &[u32], keep: bool) -> Vec<f32> {
+    /// One word more at place `t`, for several words at once, leaving the output in `st.scratch.n`.
+    fn after(&self, st: &mut LmState, t: usize, tokens: &[u32], keep: bool) {
         let (d, many) = (self.d, tokens.len());
         let hd = d / self.heads;
-        let mut x = vec![0.0; many * d];
+        let sc = &mut st.scratch;
+        sc.prepare(many, d, self.ff, t + 1);
+        let (k_cache, v_cache) = (&mut st.k, &mut st.v);
         let s = (d as f32).sqrt();
-        for (x, &token) in x.chunks_exact_mut(d).zip(tokens) {
+        for (x, &token) in sc.x.chunks_exact_mut(d).zip(tokens) {
             self.vector(token, x);
             for (x, p) in x.iter_mut().zip(&self.pos[t * d..]) {
                 *x = *x * s + p;
             }
         }
-        let (mut n, mut a, mut o) = (vec![0.0; many * d], vec![0.0; many * d], vec![0.0; many * d]);
-        let (mut qkv, mut up) = (vec![0.0; many * 3 * d], vec![0.0; many * self.ff]);
-        let mut w = vec![0.0; t + 1];
         let root = (hd as f32).sqrt().recip();
         let norm = |x: &[f32], g: &[f32], n: &mut [f32]| {
             x.chunks_exact(d).zip(n.chunks_exact_mut(d)).for_each(|(x, n)| rms(x, g, n))
         };
         for (l, b) in self.blocks.iter().enumerate() {
-            norm(&x, &b.n1, &mut n);
-            b.qkv.apply(&n, d, &mut qkv);
-            a.fill(0.0);
-            for (qkv, a) in qkv.chunks_exact(3 * d).zip(a.chunks_exact_mut(d)) {
+            norm(&sc.x, &b.n1, &mut sc.n);
+            b.qkv.apply(&sc.n, d, &mut sc.qkv, &mut sc.q);
+            sc.a.fill(0.0);
+            for (qkv, a) in sc.qkv.chunks_exact(3 * d).zip(sc.a.chunks_exact_mut(d)) {
                 let (q, kv) = qkv.split_at(d);
                 let (k, v) = kv.split_at(d);
                 if keep {
-                    st.k[l][t * d..(t + 1) * d].copy_from_slice(k);
-                    st.v[l][t * d..(t + 1) * d].copy_from_slice(v);
+                    k_cache[l][t * d..(t + 1) * d].copy_from_slice(k);
+                    v_cache[l][t * d..(t + 1) * d].copy_from_slice(v);
                 }
                 for h in 0..self.heads {
                     let r = h * hd..(h + 1) * hd;
@@ -376,27 +408,26 @@ impl Lm {
                             (&k[r.clone()], &v[r.clone()])
                         } else {
                             let r = i * d + r.start..i * d + r.end;
-                            (&st.k[l][r.clone()], &st.v[l][r])
+                            (&k_cache[l][r.clone()], &v_cache[l][r])
                         }
                     };
-                    attend(&q[r.clone()], &mut w, root, word, &mut a[r.clone()]);
+                    attend(&q[r.clone()], &mut sc.w, root, word, &mut a[r.clone()]);
                 }
             }
-            b.out.apply(&a, d, &mut o);
-            axpy(1.0, &o, &mut x);
-            norm(&x, &b.n2, &mut n);
-            b.up.apply(&n, d, &mut up);
-            for up in up.chunks_exact_mut(self.ff) {
+            b.out.apply(&sc.a, d, &mut sc.o, &mut sc.q);
+            axpy(1.0, &sc.o, &mut sc.x);
+            norm(&sc.x, &b.n2, &mut sc.n);
+            b.up.apply(&sc.n, d, &mut sc.up, &mut sc.q);
+            for up in sc.up.chunks_exact_mut(self.ff) {
                 for (u, b) in up.iter_mut().zip(b.up_bias.iter()) {
                     let r = (*u + b).max(0.0);
                     *u = r * r;
                 }
             }
-            b.down.apply(&up, self.ff, &mut o);
-            axpy(1.0, &o, &mut x);
+            b.down.apply(&sc.up, self.ff, &mut sc.o, &mut sc.q);
+            axpy(1.0, &sc.o, &mut sc.x);
         }
-        norm(&x, &self.norm, &mut n);
-        n
+        norm(&sc.x, &self.norm, &mut sc.n);
     }
 }
 
@@ -440,5 +471,63 @@ mod fill_tests {
         let slow = &b.hidden[(b.tokens.len() - 1) * lm.d..b.tokens.len() * lm.d];
         let gap = fast.iter().zip(slow).map(|(x, y)| (x - y).abs()).fold(0.0, f32::max);
         assert!(gap < 1e-3, "{gap}");
+    }
+
+    #[test]
+    fn scratch_reuse_keeps_outputs_identical() {
+        use super::*;
+        use std::borrow::Cow;
+        let (d, heads, ff, ctx, split, rare_n) = (16, 2, 32, 8, 4, 4);
+        let common: &'static [i8] = Box::leak((0..split * d).map(|i| ((i * 17) % 127) as i8 - 63).collect());
+        let rare: &'static [u8] = Box::leak((0..rare_n * d / 2).map(|i| ((i * 37) % 256) as u8).collect());
+        let mat = |rows: usize, cols: usize, seed: usize| -> Matrix {
+            let w: &'static [i8] = Box::leak((0..rows * cols).map(|i| ((i * 13 + seed) % 63) as i8 - 31).collect());
+            let step: Vec<f32> = (0..rows).map(|i| 0.01 + (i % 5) as f32 * 0.002).collect();
+            Matrix::Small(w, Cow::Owned(step))
+        };
+        let lm = Lm {
+            vocab: split + rare_n,
+            d,
+            layers: 2,
+            heads,
+            ff,
+            ctx,
+            emb: Vectors { d, common, rare },
+            scale: Arc::new(Cow::Owned(vec![0.02; split + rare_n])),
+            bias: Arc::new(Cow::Owned(vec![0.0; split + rare_n])),
+            pos: Arc::new(Cow::Owned((0..ctx * d).map(|i| (i as f32 * 0.01).sin() * 0.05).collect())),
+            blocks: Arc::new(
+                (0..2)
+                    .map(|l| Block {
+                        n1: Cow::Owned(vec![1.0; d]),
+                        n2: Cow::Owned(vec![1.0; d]),
+                        qkv: mat(3 * d, d, l * 3 + 1),
+                        out: mat(d, d, l * 3 + 2),
+                        up: mat(ff, d, l * 3 + 3),
+                        up_bias: Cow::Owned(vec![0.01; ff]),
+                        down: mat(d, ff, l * 3 + 4),
+                    })
+                    .collect(),
+            ),
+            norm: Arc::new(Cow::Owned(vec![1.0; d])),
+        };
+        let mut out_vec = vec![0.0; d];
+        let mut ref_vec = vec![0.0; d];
+        lm.vector(split as u32 + 1, &mut out_vec);
+        for (o, q) in ref_vec.iter_mut().zip(lm.emb.unpack(1..2)) {
+            *o = q as f32 * lm.scale[split + 1];
+        }
+        assert_eq!(out_vec, ref_vec);
+
+        let mut st = lm.state();
+        let a = lm.peek(&mut st, &[0, 5, 1, 6], &[2, 7, 3, 4]);
+        let caps = (st.scratch.x.capacity(), st.scratch.qkv.capacity(), st.scratch.up.capacity());
+        let b = lm.peek(&mut st, &[0, 5, 1], &[6]);
+        let c = lm.peek(&mut st, &[0, 5, 1, 6], &[2, 7, 3, 4]);
+        assert_eq!(a, c);
+        assert_eq!((st.scratch.x.capacity(), st.scratch.qkv.capacity(), st.scratch.up.capacity()), caps);
+        let mut fresh = lm.state();
+        assert_eq!(b, lm.peek(&mut fresh, &[0, 5, 1], &[6]));
+        assert_eq!(a, lm.peek(&mut fresh, &[0, 5, 1, 6], &[2, 7, 3, 4]));
     }
 }

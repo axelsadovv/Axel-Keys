@@ -34,6 +34,7 @@ pub fn dot(a: &[f32], b: &[f32]) -> f32 {
 
 /// Vectors rounded to 15 bits, so that integer hardware can multiply them. The rounding is a
 /// hundred times finer than that of the int8 rows they meet. Each vector has its own step.
+#[derive(Default)]
 pub struct Whole {
     n: usize,
     v: Vec<i16>,
@@ -49,8 +50,18 @@ impl Whole {
 
     /// `x` holds one or more vectors of `n` numbers.
     pub fn new(x: &[f32], n: usize) -> Whole {
-        let mut w = Whole { n, v: vec![0; x.len()], step: Vec::with_capacity(x.len() / n) };
-        for (x, v) in x.chunks_exact(n).zip(w.v.chunks_exact_mut(n)) {
+        let mut w = Whole::default();
+        w.fill(x, n);
+        w
+    }
+
+    /// Round `x` into this buffer, reusing its memory across calls.
+    pub fn fill(&mut self, x: &[f32], n: usize) {
+        self.n = n;
+        self.v.resize(x.len(), 0);
+        self.step.clear();
+        self.step.reserve(x.len() / n);
+        for (x, v) in x.chunks_exact(n).zip(self.v.chunks_exact_mut(n)) {
             let top = x.iter().fold(0f32, |m, v| m.max(v.abs()));
             let step = if top > 0.0 { top / 16383.0 } else { 1.0 };
             let by = step.recip();
@@ -58,9 +69,8 @@ impl Whole {
                 // Never above 16383 in size, so the plain conversion is safe and quick.
                 *v = (x * by + if *x < 0.0 { -0.5 } else { 0.5 }) as i32 as i16;
             }
-            w.step.push(step);
+            self.step.push(step);
         }
-        w
     }
 }
 
@@ -387,5 +397,20 @@ mod tests {
         let mut out = [0.0];
         matmul_i8(&[1, -2, 3], &Whole::new(&[1.0, 2.0, 0.5], 3), &mut out);
         assert!((out[0] + 1.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn whole_fill_matches_new_and_reuses_buffers() {
+        let mut w = Whole::default();
+        let big: Vec<f32> = (0..64).map(|i| (i as f32 - 31.5) * 0.1).collect();
+        let small: Vec<f32> = (0..16).map(|i| (i as f32 - 7.0) * 0.25).collect();
+        w.fill(&big, 16);
+        let fresh = Whole::new(&big, 16);
+        assert_eq!((w.n, &w.v, &w.step), (fresh.n, &fresh.v, &fresh.step));
+        let cap = (w.v.capacity(), w.step.capacity());
+        w.fill(&small, 8);
+        let fresh_small = Whole::new(&small, 8);
+        assert_eq!((w.n, &w.v, &w.step), (fresh_small.n, &fresh_small.v, &fresh_small.step));
+        assert_eq!((w.v.capacity(), w.step.capacity()), cap);
     }
 }
