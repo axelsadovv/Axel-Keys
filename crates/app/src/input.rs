@@ -1051,7 +1051,7 @@ impl Input {
                 // Sent: in a game the chat is closed now.
                 self.chat = false;
                 self.hide();
-                self.last_check = None;
+                reset_after_return(&mut self.last_check, &mut self.asked);
                 fixed && self.hold(vk)
             }
             VK_SPACE if self.extra_space(undoable, swallowed) => self.hold(vk),
@@ -2076,6 +2076,13 @@ fn switch_layout(l: Lang) {
     }
 }
 
+/// Enter may advance a login form straight into a password or OTP field; clear both so the next
+/// check closes the gate until the new field answers.
+fn reset_after_return(last_check: &mut Option<Instant>, asked: &mut bool) {
+    *last_check = None;
+    *asked = false;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2239,5 +2246,24 @@ mod tests {
         assert!(own_ending(e.delete, false, t.replaced_at_start(), false));
         // Nothing to erase, a word in the middle, or a game: typed as it is.
         assert!(!own_ending(0, true, true, false) && !own_ending(4, false, false, false) && !own_ending(4, false, true, true));
+    }
+
+    #[test]
+    fn return_forces_a_fresh_closed_field_check() {
+        let gate = Gate::default();
+        gate.hook.store(true, SeqCst);
+        gate.app.store(true, SeqCst);
+        let mut last_check = Some(Instant::now());
+        let mut asked = false;
+
+        let n1 = gate.ask(!asked);
+        asked = true;
+        assert!(gate.answer(n1, true, false) && gate.open());
+
+        reset_after_return(&mut last_check, &mut asked);
+        assert!(last_check.is_none() && !asked);
+
+        let n2 = gate.ask(!asked);
+        assert!(n2 > n1 && !gate.open() && !gate.certain());
     }
 }
